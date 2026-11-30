@@ -234,7 +234,8 @@ function payDialog(id, m) {
   dlg.showModal(); dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
 }
 function bindTogs() {
-  app.querySelectorAll("[data-tog]").forEach(b => b.onclick = () => { const [id, mm] = b.dataset.tog.split("|"); payDialog(id, mm); });
+  app.querySelectorAll("[data-tog]").forEach(b => b.onclick = e => { e.stopPropagation(); const [id, mm] = b.dataset.tog.split("|"); payDialog(id, mm); });
+  app.querySelectorAll("[data-open]").forEach(r => r.onclick = () => { const d = S.data.dossiers.find(x => x.id === r.dataset.open); if (d) openForm(d); });
 }
 function backBar(sub, title) { return `<div class="top"><button class="back" id="bk">‹</button><div style="flex:1;margin-left:12px"><div class="hello">${sub}</div><div class="title">${title}</div></div></div>`; }
 function renderHome() {
@@ -302,7 +303,7 @@ function renderPointage() {
 }
 function item(x, m, showMonth) {
   const d = x.d, ok = isPaid(x.key, m);
-  return `<div class="item"><div class="ini">${esc(initials(d))}</div><div class="mid"><div class="nm">${esc(nomClient(d))}</div>
+  return `<div class="item" data-open="${d.id}" style="cursor:pointer"><div class="ini">${esc(initials(d))}</div><div class="mid"><div class="nm">${esc(nomClient(d))}</div>
   <div class="ty">${x.frais ? `<span style="color:var(--gold2)">Frais de dossier</span> · ` : ""}${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}${ok ? (pv(m, x.key).inc ? ` · <span style="color:var(--green)">inclus dans le paiement du ${fdate(payDate(pv(m, x.key)))}</span>` : ` · <span style="color:var(--green)">payé le ${fdate(payDate(pv(m, x.key)))}${Math.abs(recv(x, m) - x.amt) > 0.004 ? ` · reçu ${eur(recv(x, m))}` : ""}</span>`) : ""}</div></div>
   <div class="val">${eur(ok ? recv(x, m) : x.amt)}</div><button class="chk ${ok ? "on" : ""}" data-tog="${x.key}|${m}" aria-label="Reçue">✓</button></div>`;
 }
