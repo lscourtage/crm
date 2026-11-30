@@ -148,7 +148,7 @@ function initials(d) { const n = nomClient(d).replace(/^(SAS|SASU|SARL|EURL|SCI|
 function userIni() { const n = S.demo ? "Sassi" : (S.account && (S.account.name || S.account.username)) || "?"; return n.slice(0, 1).toUpperCase(); }
 function start() {
   $("#nav").hidden = false;
-  document.querySelectorAll("nav button").forEach(b => b.onclick = () => b.dataset.v === "add" ? openForm() : (S.view = b.dataset.v, render(), scrollTo(0, 0)));
+  document.querySelectorAll("nav button").forEach(b => b.onclick = () => b.dataset.v === "add" ? openForm() : (S.view = b.dataset.v, S.pointMode = false, render(), scrollTo(0, 0)));
   render();
   const cur = ym(new Date());
   if (!S.data.rappels || !S.data.rappels[addM(cur, 12)]) save();
@@ -156,7 +156,7 @@ function start() {
 function topBar(hello, title) {
   return `<div class="top"><div><div class="hello">${hello}</div><div class="title">${title}</div></div><button class="avatar" id="me">${esc(userIni())}</button></div>`;
 }
-function bindTop() { $("#me").onclick = () => { if (confirm("Se déconnecter ?")) logout(); }; }
+function bindTop() { if (!$("#me")) return; $("#me").onclick = () => { if (confirm("Se déconnecter ?")) logout(); }; }
 function render() {
   document.querySelectorAll("nav button[data-v]").forEach(b => b.classList.toggle("on", b.dataset.v === S.view));
   const n = retards().length, badge = $("#badge");
@@ -172,42 +172,50 @@ function ring(p) {
   <circle cx="46" cy="46" r="${r}" fill="none" stroke="url(#g)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${off}" transform="rotate(-90 46 46)"/>
   <text x="46" y="52" text-anchor="middle" fill="#f3f1ec" font-size="18" font-weight="700">${Math.round(p * 100)}%</text></svg>`;
 }
+S.pointMode = false;
 function renderPointage() {
   const m = S.month, due = dueList(m);
   const att = due.reduce((s, d) => s + commission(d), 0);
   const paidL = due.filter(d => isPaid(d.id, m)), todo = due.filter(d => !isPaid(d.id, m));
   const rec = paidL.reduce((s, d) => s + commission(d), 0);
   const late = retards().filter(r => r.m < ym(new Date()));
-  const h = new Date().getHours();
-  let o = topBar(h < 18 ? "Bonjour" : "Bonsoir", "Commissions");
-  o += `<div class="hero"><div class="mn"><button id="pm">‹</button><b>${mLabel(m)}</b><button id="nm">›</button></div>
-  <div class="ringwrap"><div style="flex:1"><div class="lab">Reçu</div><div class="amt">${eur(rec)}</div><div class="sub">sur ${eur(att)} attendus</div></div>${ring(att ? rec / att : 0)}</div>
-  ${due.length ? (todo.length ? `<span class="pill warn">● ${todo.length} à vérifier</span>` : `<span class="pill ok">✓ Tout est reçu</span>`) : ""}
-  ${late.length ? ` <button class="pill red" id="lt">● ${late.length} en retard</button>` : ""}</div>`;
-  if (!S.data.dossiers.length) o += `<div class="empty">Ajoute ton premier dossier avec le bouton <b style="color:var(--gold)">+</b></div>`;
-  else if (!due.length) o += `<div class="empty">Aucune commission attendue ce mois-ci.</div>`;
-  if (late.length && S.showLate) {
-    o += `<div class="sec"><h3>En retard</h3><span>${eur(late.reduce((s, r) => s + commission(r.d), 0))}</span></div>`;
-    for (const r of late) o += item(r.d, r.m, true);
+  const hr = new Date().getHours();
+  const hero = `<div class="hero"><div class="mn"><button id="pm">‹</button><b>${mLabel(m)}</b><button id="nm">›</button></div>
+  <div class="ringwrap"><div style="flex:1"><div class="lab">Reçu</div><div class="amt">${eur(rec)}</div><div class="sub">sur ${eur(att)} attendus</div></div>${ring(att ? rec / att : 0)}</div></div>`;
+  let o;
+  if (!S.pointMode) {
+    const actifs = S.data.dossiers.filter(d => !d.dateFin || d.dateFin >= ym(new Date()));
+    const an = actifs.reduce((s, d) => s + commission(d) * 12 / step(d), 0);
+    o = topBar(hr < 18 ? "Bonjour" : "Bonsoir", "Commissions") + hero;
+    o += `<div class="stats"><div class="stat"><div class="sl">Dossiers actifs</div><div class="sv">${actifs.length}</div></div>
+      <div class="stat"><div class="sl">Commissions / an</div><div class="sv">${eur(an)}</div></div></div>`;
+    if (!S.data.dossiers.length) o += `<div class="empty">Ajoute ton premier dossier avec le bouton <b style="color:var(--gold)">+</b></div>`;
+    else if (due.length || late.length) o += `<button class="btn" id="go">Faire le pointage</button>`;
+    app.innerHTML = o;
+    const go = $("#go"); if (go) go.onclick = () => { S.pointMode = true; render(); scrollTo(0, 0); };
+  } else {
+    o = `<div class="top"><button class="back" id="bk">‹</button><div style="flex:1;margin-left:12px"><div class="hello">Coche ce qui figure sur tes bordereaux</div><div class="title">Pointage</div></div></div>` + hero;
+    if (!due.length && !late.length) o += `<div class="empty">Aucune commission attendue ce mois-ci.</div>`;
+    if (todo.length) { o += `<div class="sec"><h3>À vérifier</h3><span>${eur(att - rec)}</span></div>`; for (const d of todo) o += item(d, m); }
+    if (late.length) { o += `<div class="sec"><h3>Mois précédents</h3><span>${eur(late.reduce((s, r) => s + commission(r.d), 0))}</span></div>`; for (const r of late) o += item(r.d, r.m, true); }
+    if (paidL.length) {
+      o += `<button class="link" id="sp">${S.showPaid ? "Masquer" : "Voir"} les reçues (${paidL.length})</button>`;
+      if (S.showPaid) for (const d of paidL) o += item(d, m);
+    }
+    app.innerHTML = o;
+    $("#bk").onclick = () => { S.pointMode = false; render(); };
+    const sp = $("#sp"); if (sp) sp.onclick = () => { S.showPaid = !S.showPaid; render(); };
+    app.querySelectorAll("[data-tog]").forEach(b => b.onclick = () => {
+      const [id, mm] = b.dataset.tog.split("|");
+      S.data.pointages[mm] ||= {};
+      if (S.data.pointages[mm][id]) delete S.data.pointages[mm][id];
+      else S.data.pointages[mm][id] = new Date().toISOString().slice(0, 10);
+      if (navigator.vibrate) navigator.vibrate(15);
+      b.classList.toggle("on"); setTimeout(() => { render(); save(); }, 250);
+    });
   }
-  if (todo.length) { o += `<div class="sec"><h3>À vérifier</h3><span>${eur(att - rec)}</span></div>`; for (const d of todo) o += item(d, m); }
-  if (paidL.length) {
-    o += `<button class="link" id="sp">${S.showPaid ? "Masquer" : "Voir"} les reçues (${paidL.length})</button>`;
-    if (S.showPaid) for (const d of paidL) o += item(d, m);
-  }
-  app.innerHTML = o;
   $("#pm").onclick = () => { S.month = addM(S.month, -1); render(); };
   $("#nm").onclick = () => { S.month = addM(S.month, 1); render(); };
-  const lt = $("#lt"); if (lt) lt.onclick = () => { S.showLate = !S.showLate; render(); };
-  const sp = $("#sp"); if (sp) sp.onclick = () => { S.showPaid = !S.showPaid; render(); };
-  app.querySelectorAll("[data-tog]").forEach(b => b.onclick = () => {
-    const [id, mm] = b.dataset.tog.split("|");
-    S.data.pointages[mm] ||= {};
-    if (S.data.pointages[mm][id]) delete S.data.pointages[mm][id];
-    else S.data.pointages[mm][id] = new Date().toISOString().slice(0, 10);
-    if (navigator.vibrate) navigator.vibrate(15);
-    b.classList.toggle("on"); setTimeout(() => { render(); save(); }, 250);
-  });
 }
 function item(d, m, showMonth) {
   const ok = isPaid(d.id, m);
