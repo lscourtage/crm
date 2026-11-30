@@ -42,9 +42,18 @@ function payDate(v) { return typeof v === "string" ? v : v && v.d; }
 function recv(x, m) { const v = pv(m, x.key); if (!v) return 0; return typeof v === "object" && v.a !== undefined && v.a !== "" ? Number(v.a) || 0 : x.amt; }
 function isPaid(id, m) { return !!(S.data.pointages[m] && S.data.pointages[m][id]); }
 function dueList(m) { return S.data.dossiers.filter(d => isDue(d, m)); }
+// 1er mois au prorata (base 30 jours, comme les compagnies) si le contrat démarre en cours de mois
+function prorata(d, m) {
+  const j = Number(d.jourEffet) || 1;
+  if (m !== d.dateEffet || j <= 1 || d.frequence !== "mensuelle") return 1;
+  const [y, mo] = m.split("-").map(Number), dim = new Date(y, mo, 0).getDate();
+  return Math.min(1, (dim - j + 1) / 30);
+}
+function echDefault(d, m) { return Math.round(commission(d) * prorata(d, m) * 100) / 100; }
+function echAmt(d, m) { const a = d.ajust && d.ajust[m]; return a !== undefined && a !== "" ? Number(a) || 0 : echDefault(d, m); }
 // Échéances d'un mois : commissions + frais de dossier (une fois, au mois de début du contrat)
 function dues(m) {
-  const out = dueList(m).map(d => ({ d, key: d.id, amt: commission(d), frais: false }));
+  const out = dueList(m).map(d => ({ d, key: d.id, amt: echAmt(d, m), frais: false }));
   for (const d of S.data.dossiers) if (Number(d.frais) > 0 && d.dateEffet === m) out.push({ d, key: d.id + "#f", amt: Number(d.frais), frais: true });
   return out;
 }
@@ -199,7 +208,7 @@ function fdate(iso) { return /^\d{4}-\d{2}-\d{2}$/.test(iso || "") ? iso.split("
 S.lastPay = null;
 function payDialog(id, m) {
   const d = S.data.dossiers.find(x => x.id === id.split("#")[0]); if (!d) return; const isF = id.endsWith("#f");
-  const cur = pv(m, id), exp = isF ? Number(d.frais) : commission(d);
+  const cur = pv(m, id), exp = isF ? Number(d.frais) : echAmt(d, m);
   const val = payDate(cur) || S.lastPay || new Date().toISOString().slice(0, 10);
   const amt = cur && typeof cur === "object" && cur.a !== undefined ? cur.a : exp.toFixed(2);
   const next = []; if (!isF) for (let k = 1; k <= 12; k++) { const mm = addM(m, k); if (isDue(d, mm) && (!isPaid(id, mm) || (pv(mm, id).inc === m))) next.push(mm); }
@@ -212,7 +221,7 @@ function payDialog(id, m) {
     $("#x").onclick = $("#x2").onclick = () => dlg.close(); dlg.showModal(); return;
   }
   body.innerHTML = `<div class="grab"></div><div class="dh"><b>${esc(nomClient(d))}</b><button class="x" id="x">✕</button></div>
-    <div style="color:var(--muted);margin-top:4px">${isF ? "Frais de dossier" : "Commission de " + mLabel(m)} · attendu <b style="color:var(--gold2)">${eur(exp)}</b></div>
+    <div style="color:var(--muted);margin-top:4px">${isF ? "Frais de dossier" : "Commission de " + mLabel(m) + (prorata(d, m) < 1 ? " (prorata)" : "")} · attendu <b style="color:var(--gold2)">${eur(exp)}</b></div>
     <div class="grid2"><div><label>Date sur le compte</label><input type="date" id="pdate" value="${val}"></div>
     <div><label>Montant reçu (€)</label><input type="number" inputmode="decimal" step="0.01" id="pamt" value="${esc(amt)}"></div></div>
     ${next.length ? `<label>Ce paiement couvre aussi</label><select id="pcov"><option value="">Uniquement ${mLabel(m)}</option>${next.map(mm => `<option value="${mm}" ${covered.length && covered[covered.length - 1] === mm ? "selected" : ""}>Jusqu'à ${mLabel(mm)} inclus</option>`).join("")}</select>
@@ -382,7 +391,7 @@ function comLines(c, PM) { // commissions payées sur le compte au cours du mois
   for (const m in S.data.pointages) for (const id in S.data.pointages[m]) {
     const v = S.data.pointages[m][id], dt = payDate(v); if (!(dt || "").startsWith(PM)) continue;
     if (id.includes("#")) continue; const d = S.data.dossiers.find(x => x.id === id); if (!d || (d.commercialId || "direct") !== c.id) continue;
-    const got = recv({ key: id, amt: commission(d) }, m), inc = typeof v === "object" && v.inc;
+    const got = recv({ key: id, amt: echAmt(d, m) }, m), inc = typeof v === "object" && v.inc;
     out.push({ d, m, date: dt, comm: got, inc, remu: remu(c, d, dt, got, inc) });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
@@ -496,8 +505,8 @@ function renderDossiers() {
     let add = 0, upd = 0;
     for (const n of j.dossiers) {
       const ex = S.data.dossiers.find(d => (n.numeroContrat && norm(d.numeroContrat) === norm(n.numeroContrat)) || (norm(nomClient(d)) && norm(nomClient(d)) === norm(nomClient(n)) && norm(d.compagnie) === norm(n.compagnie)));
-      if (ex) { const id = ex.id; Object.assign(ex, n, { id }); if (!n.coc) { delete ex.partenaire; delete ex.part; } if (!n.frais) delete ex.frais; upd++; }
-      else { S.data.dossiers.push({ ...n }); add++; }
+      if (ex) { const id = ex.id; Object.assign(ex, n, { id }); if (!j.patch) { if (!n.coc) { delete ex.partenaire; delete ex.part; } if (!n.frais) delete ex.frais; } upd++; }
+      else if (!j.patch) { S.data.dossiers.push({ ...n }); add++; }
     }
     e.target.value = "";
     if (!confirm(`${add} dossier(s) à ajouter et ${upd} à mettre à jour. Valider l'import ?`)) { await load(); return render(); }
@@ -506,7 +515,7 @@ function renderDossiers() {
 }
 function openForm(d) {
   const isNew = !d;
-  d = d ? { ...d } : { id: uid(), typeClient: "particulier", nom: "", prenom: "", societe: "", typeAssurance: "Santé", compagnie: "", numeroContrat: "", primeEch: "", commEch: "", frequence: "mensuelle", dateEffet: ym(new Date()), dateFin: "", notes: "" };
+  d = d ? { ...d } : { id: uid(), typeClient: "particulier", nom: "", prenom: "", societe: "", typeAssurance: "Santé", compagnie: "", numeroContrat: "", primeEch: "", commEch: "", frequence: "mensuelle", dateEffet: ym(new Date()), jourEffet: 1, dateFin: "", notes: "" };
   if (!hasEch(d)) { d.primeEch = d.prime ? (primeAn(d) * step(d) / 12).toFixed(2) : ""; d.commEch = d.prime ? commission(d).toFixed(2) : ""; }
   let more = !isNew;
   const body = $("#dlgBody"), dlg = $("#dlg");
@@ -520,7 +529,7 @@ function openForm(d) {
     <label>Compagnie</label><input id="f_compagnie" value="${esc(d.compagnie)}" list="cielist" placeholder="Ex. AXA, Allianz…" autocomplete="off">
     <datalist id="cielist">${[...new Set([...S.data.dossiers.map(x => x.compagnie).filter(Boolean), ...COMPAGNIES])].map(c => `<option value="${esc(c)}">`).join("")}</datalist>
     <label>Apporteur</label><select id="f_commercialId"><option value="direct" ${(d.commercialId || "direct") === "direct" ? "selected" : ""}>Direct – LS Courtage</option>${S.data.commerciaux.map(c => `<option value="${c.id}" ${d.commercialId === c.id ? "selected" : ""}>${esc(c.nom)}</option>`).join("")}</select>
-    <label>Début du contrat</label><input id="f_dateEffet" type="month" value="${esc(d.dateEffet)}">
+    <label>Date d'effet du contrat</label><input id="f_dateEffetJ" type="date" value="${d.dateEffet ? esc(d.dateEffet + "-" + String(Number(d.jourEffet) || 1).padStart(2, "0")) : ""}">
     <div class="grid2"><div><label id="lp">Prime TTC / mois</label><input id="f_primeEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.primeEch)}" placeholder="0,00"></div>
     <div><label id="lc">Commission / mois</label><input id="f_commEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.commEch)}" placeholder="0,00"></div></div>
     <label>Frais de dossier (€)</label><input id="f_frais" type="number" inputmode="decimal" step="0.01" value="${esc(d.frais || "")}" placeholder="Facultatif — payé une fois à la signature">
@@ -534,9 +543,20 @@ function openForm(d) {
       <label>Notes</label><textarea id="f_notes" rows="2">${esc(d.notes)}</textarea>
     </div>
     ${more ? "" : `<button class="link" id="more" style="text-align:left">+ Plus d'options</button>`}
+    ${isNew ? "" : (() => {
+      const now = ym(new Date()), rows = [];
+      if (d.dateEffet) for (let k = 0, mm = d.dateEffet; k < 36 && mm <= addM(now, 3); k++, mm = addM(mm, 1)) if (isDue(d, mm)) rows.push(mm);
+      if (!rows.length) return "";
+      return `<button class="link" id="ech" style="text-align:left">${S.showEch ? "− Masquer" : "+ Modifier"} les commissions mois par mois</button>
+      <div id="echbox" ${S.showEch ? "" : "hidden"}>${rows.reverse().map(mm => { const v = pv(mm, d.id), adj = d.ajust && d.ajust[mm] !== undefined;
+        const st = v ? (v.inc ? `<span style="color:var(--green)">inclus</span>` : `<span style="color:var(--green)">payé le ${fdate(payDate(v))}</span>`) : mm > now ? `<span>à venir</span>` : `<span style="color:var(--orange)">non reçu</span>`;
+        return `<div class="erow"><div><div style="text-transform:capitalize;font-size:14px">${mLabel(mm)}</div><div class="ty">${st}${adj ? ` · <span style="color:var(--gold)">modifié</span>` : ""}</div></div>
+          <input class="eamt" data-em="${mm}" type="number" inputmode="decimal" step="0.01" value="${adj ? esc(d.ajust[mm]) : ""}" placeholder="${echDefault(d, mm).toFixed(2)}"></div>`; }).join("")}
+        <div class="ty" style="margin-top:6px">Laisse vide pour garder le montant calculé (en gris).</div></div>`; })()}
     <div class="calc" id="calc"></div>
     <button class="btn" id="ok">Enregistrer</button>${isNew ? "" : `<button class="btn ghost" id="del">Supprimer le dossier</button>`}`;
-    const read = () => { body.querySelectorAll("[id^=f_]").forEach(i => d[i.id.slice(2)] = i.value.trim()); d.coc = $("#cc").checked; };
+    const read = () => { body.querySelectorAll("[id^=f_]").forEach(i => d[i.id.slice(2)] = i.value.trim()); d.coc = $("#cc").checked;
+      if (d.dateEffetJ) { d.dateEffet = d.dateEffetJ.slice(0, 7); d.jourEffet = Number(d.dateEffetJ.slice(8, 10)); } else d.dateEffet = ""; delete d.dateEffetJ; };
     const per = { mensuelle: "mois", trimestrielle: "trimestre", semestrielle: "semestre", annuelle: "an" };
     const upd = () => { read(); $("#lp").textContent = "Prime TTC / " + per[d.frequence]; $("#lc").textContent = (d.coc ? "Commission totale / " : "Commission / ") + per[d.frequence]; $("#ccbox").hidden = !d.coc;
       $("#calc").innerHTML = d.coc ? `Ta part <b>${eur(commission(d))}</b>par ${per[d.frequence]} · ${eur(commission(d) * 12 / step(d))} sur un an` : `Sur un an <b>${eur(commission(d) * 12 / step(d))}</b>de commission · ${eur(primeAn(d))} de prime`; };
@@ -544,6 +564,7 @@ function openForm(d) {
     body.querySelectorAll("input,select").forEach(i => i.oninput = upd); upd();
     body.querySelectorAll("[data-tc]").forEach(b => b.onclick = () => { read(); d.typeClient = b.dataset.tc; draw(); });
     const mo = $("#more"); if (mo) mo.onclick = () => { read(); more = true; draw(); };
+    const eb = $("#ech"); if (eb) eb.onclick = () => { S.showEch = !S.showEch; $("#echbox").hidden = !S.showEch; eb.textContent = (S.showEch ? "− Masquer" : "+ Modifier") + " les commissions mois par mois"; };
     $("#x").onclick = () => dlg.close();
     $("#ok").onclick = () => {
       read();
@@ -554,8 +575,10 @@ function openForm(d) {
       if (d.coc && !(Number(d.part) > 0 && Number(d.part) <= 100)) return alert("Renseigne ta part (entre 1 et 100 %).");
       if (!d.coc) { delete d.partenaire; delete d.part; }
       if (!(Number(d.frais) > 0)) delete d.frais;
+      const ins = body.querySelectorAll("[data-em]");
+      if (ins.length) { d.ajust = { ...(d.ajust || {}) }; ins.forEach(i => { const v = i.value.trim(); if (v === "" || isNaN(Number(v))) delete d.ajust[i.dataset.em]; else d.ajust[i.dataset.em] = v; }); if (!Object.keys(d.ajust).length) delete d.ajust; }
       delete d.prime; delete d.taux;
-      if (!d.dateEffet) return alert("Renseigne le mois de début du contrat.");
+      if (!d.dateEffet) return alert("Renseigne la date d'effet du contrat.");
       const i = S.data.dossiers.findIndex(x => x.id === d.id);
       i >= 0 ? (S.data.dossiers[i] = d) : S.data.dossiers.push(d);
       dlg.close(); render(); save();
