@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0d14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CRM Assurance">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https:; frame-src https://login.microsoftonline.com https://login.live.com; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>CRM Assurance</title>
+<style>
+:root{--bg:#0a0d14;--card:#141925;--card2:#1b2130;--line:#262d3d;--txt:#f3f1ec;--muted:#8a93a6;--gold:#d8b27a;--gold2:#f3dcb1;--green:#4ade9b;--orange:#f5a65b;--red:#ff6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{background:var(--bg)}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,sans-serif;color:var(--txt);padding-bottom:calc(96px + env(safe-area-inset-bottom));-webkit-font-smoothing:antialiased}
+main{padding:calc(18px + env(safe-area-inset-top)) 20px 20px;max-width:560px;margin:0 auto}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px}
+.hello{font-size:13px;color:var(--muted);letter-spacing:.3px}
+.title{font-size:28px;font-weight:700;letter-spacing:-.5px;margin-top:2px}
+.avatar{width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,var(--gold),#8a6a3d);display:grid;place-items:center;font-weight:700;color:#1a1408;border:0;font-size:15px}
+.hero{border-radius:26px;padding:22px;background:radial-gradient(120% 140% at 100% 0%,#3a2f1e 0%,#1a1d27 45%,#12151d 100%);border:1px solid #2e2a22;position:relative;overflow:hidden}
+.hero:after{content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,#d8b27a33,transparent 70%)}
+.hero .lab{font-size:12px;text-transform:uppercase;letter-spacing:1.4px;color:var(--gold)}
+.hero .amt{font-size:38px;font-weight:700;letter-spacing:-1px;margin:6px 0 2px}
+.hero .sub{color:var(--muted);font-size:14px}
+.hero .mn{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.hero .mn button{background:#ffffff10;border:0;color:var(--txt);width:34px;height:34px;border-radius:50%;font-size:16px}
+.hero .mn b{font-size:15px;font-weight:600;text-transform:capitalize}
+.ringwrap{display:flex;align-items:center;gap:18px;margin-top:6px;position:relative;z-index:1}
+.ring{width:92px;height:92px;flex:none}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:20px;font-size:13px;font-weight:600;margin-top:10px;border:0}
+.pill.ok{background:#4ade9b1a;color:var(--green)}
+.pill.warn{background:#f5a65b1f;color:var(--orange)}
+.pill.red{background:#ff6b6b1f;color:var(--red)}
+.sec{display:flex;justify-content:space-between;align-items:center;margin:26px 2px 10px}
+.sec h3{margin:0;font-size:16px;font-weight:600}
+.sec span{color:var(--muted);font-size:13px}
+.item{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:18px;padding:12px 14px;margin-bottom:8px;border:1px solid #ffffff08}
+.ini{width:40px;height:40px;border-radius:13px;background:var(--card2);display:grid;place-items:center;font-weight:700;font-size:14px;color:var(--gold2);flex:none}
+.item .mid{flex:1;min-width:0}
+.item .nm{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .ty{color:var(--muted);font-size:12.5px;margin-top:2px}
+.item .val{font-weight:600;font-size:15px;text-align:right}
+.chk{width:34px;height:34px;border-radius:50%;border:2px solid #3a4256;background:none;flex:none;display:grid;place-items:center;color:transparent;font-size:16px;transition:.2s}
+.chk.on{background:var(--green);border-color:var(--green);color:#06210f}
+.link{background:none;border:0;color:var(--gold);font-size:14px;padding:10px 0;width:100%}
+.empty{text-align:center;color:var(--muted);padding:36px 10px;font-size:14px}
+.search{width:100%;padding:13px 16px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:16px;margin-bottom:14px}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:6px;background:#161b27ee;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid #ffffff12;border-radius:30px;padding:6px;z-index:5;box-shadow:0 10px 30px #0008}
+nav[hidden]{display:none}
+nav button{border:0;background:none;color:var(--muted);height:48px;min-width:64px;border-radius:24px;font-size:22px;position:relative}
+nav button.on{background:#ffffff10;color:var(--txt)}
+nav button.plus{background:linear-gradient(135deg,var(--gold2),var(--gold));color:#1a1408;width:56px;min-width:56px;height:48px;font-size:26px;font-weight:300}
+.dot{position:absolute;top:6px;right:12px;background:var(--red);color:#fff;border-radius:10px;font-size:10px;min-width:17px;height:17px;line-height:17px;padding:0 4px;font-weight:700}
+dialog{border:0;padding:0;margin:auto auto 0;width:100%;max-width:560px;max-height:94vh;border-radius:26px 26px 0 0;background:#121722;color:var(--txt)}
+dialog::backdrop{background:#000a;backdrop-filter:blur(4px)}
+.dlg{padding:10px 20px calc(24px + env(safe-area-inset-bottom));overflow:auto;max-height:94vh}
+.grab{width:40px;height:5px;border-radius:3px;background:#3a4256;margin:4px auto 14px}
+.dh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.dh b{font-size:20px}
+.x{background:#ffffff10;border:0;color:var(--txt);width:34px;height:34px;border-radius:50%}
+label{display:block;font-size:12px;color:var(--muted);margin:14px 0 6px;letter-spacing:.3px}
+input,select,textarea{width:100%;padding:14px;border:1px solid var(--line);border-radius:14px;font-size:16px;background:var(--card);color:var(--txt);font-family:inherit;color-scheme:dark}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--gold)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.seg{display:flex;background:var(--card);border-radius:14px;padding:4px;border:1px solid var(--line)}
+.seg button{flex:1;border:0;background:none;padding:10px;border-radius:10px;font-size:15px;color:var(--muted)}
+.seg button.on{background:var(--card2);color:var(--txt);font-weight:600}
+.calc{margin-top:16px;padding:14px;border-radius:14px;background:#d8b27a14;color:var(--gold2);font-size:14px;text-align:center}
+.calc b{font-size:20px;display:block;color:var(--gold2)}
+.btn{width:100%;border:0;border-radius:16px;padding:16px;font-size:16px;font-weight:700;background:linear-gradient(135deg,var(--gold2),var(--gold));color:#1a1408;margin-top:16px}
+.btn.ghost{background:none;color:var(--red);font-weight:500;margin-top:6px}
+.login{min-height:85vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center}
+.logo{width:84px;height:84px;border-radius:26px;background:linear-gradient(135deg,var(--gold2),var(--gold) 60%,#8a6a3d);display:grid;place-items:center;font-size:30px;font-weight:800;color:#1a1408;box-shadow:0 20px 50px #d8b27a40;margin-bottom:26px}
+.login h1{font-size:30px;margin:0 0 8px;letter-spacing:-.5px}
+.login p{color:var(--muted);margin:0 0 34px;font-size:15px}
+.msbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1b1b1b;border:0;border-radius:16px;padding:16px 22px;font-size:16px;font-weight:600;width:100%;max-width:320px}
+.ms{display:grid;grid-template-columns:9px 9px;gap:2px}.ms i{width:9px;height:9px;display:block}
+.lock{margin-top:18px;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main id="app"><div class="login"><div class="logo">LS</div></div></main>
+<nav id="nav" hidden>
+  <button data-v="pointage" aria-label="Commissions">◉<span id="badge" class="dot" hidden></span></button>
+  <button data-v="add" class="plus" aria-label="Nouveau dossier">+</button>
+  <button data-v="dossiers" aria-label="Dossiers">☰</button>
+</nav>
+<dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
+<script src="config.js"></script>
+<script src="msal-browser.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
