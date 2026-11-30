@@ -36,6 +36,10 @@ function isDue(d, m) {
   if (d.dateFin && m > d.dateFin) return false;
   return k % step(d) === 0;
 }
+// Pointage : ancienne forme "AAAA-MM-JJ" ou { d: date, a: montant reçu, inc: mois du paiement qui l'inclut }
+function pv(m, key) { return S.data.pointages[m] && S.data.pointages[m][key]; }
+function payDate(v) { return typeof v === "string" ? v : v && v.d; }
+function recv(x, m) { const v = pv(m, x.key); if (!v) return 0; return typeof v === "object" && v.a !== undefined && v.a !== "" ? Number(v.a) || 0 : x.amt; }
 function isPaid(id, m) { return !!(S.data.pointages[m] && S.data.pointages[m][id]); }
 function dueList(m) { return S.data.dossiers.filter(d => isDue(d, m)); }
 // Échéances d'un mois : commissions + frais de dossier (une fois, au mois de début du contrat)
@@ -195,22 +199,38 @@ function fdate(iso) { return /^\d{4}-\d{2}-\d{2}$/.test(iso || "") ? iso.split("
 S.lastPay = null;
 function payDialog(id, m) {
   const d = S.data.dossiers.find(x => x.id === id.split("#")[0]); if (!d) return; const isF = id.endsWith("#f");
-  const cur = S.data.pointages[m] && S.data.pointages[m][id];
-  const val = /^\d{4}-\d{2}-\d{2}$/.test(cur || "") ? cur : (S.lastPay || new Date().toISOString().slice(0, 10));
+  const cur = pv(m, id), exp = isF ? Number(d.frais) : commission(d);
+  const val = payDate(cur) || S.lastPay || new Date().toISOString().slice(0, 10);
+  const amt = cur && typeof cur === "object" && cur.a !== undefined ? cur.a : exp.toFixed(2);
+  const next = []; if (!isF) for (let k = 1; k <= 12; k++) { const mm = addM(m, k); if (isDue(d, mm) && (!isPaid(id, mm) || (pv(mm, id).inc === m))) next.push(mm); }
+  const covered = next.filter(mm => (pv(mm, id) || {}).inc === m);
   const body = $("#dlgBody"), dlg = $("#dlg");
+  if (cur && cur.inc) {
+    body.innerHTML = `<div class="grab"></div><div class="dh"><b>${esc(nomClient(d))}</b><button class="x" id="x">✕</button></div>
+      <div style="color:var(--muted);margin-top:8px">L'échéance de ${mLabel(m)} est incluse dans le paiement du ${fdate(cur.d)} (pointé sur ${mLabel(cur.inc)}). Pour la modifier, ouvre l'échéance de ${mLabel(cur.inc)}.</div>
+      <button class="btn" id="x2">OK</button>`;
+    $("#x").onclick = $("#x2").onclick = () => dlg.close(); dlg.showModal(); return;
+  }
   body.innerHTML = `<div class="grab"></div><div class="dh"><b>${esc(nomClient(d))}</b><button class="x" id="x">✕</button></div>
-    <div class="muted" style="color:var(--muted);margin-top:4px">${isF ? "Frais de dossier" : "Commission de " + mLabel(m)} · <b style="color:var(--gold2)">${eur(isF ? Number(d.frais) : commission(d))}</b></div>
-    <label>Date du paiement sur le compte bancaire</label><input type="date" id="pdate" value="${val}">
-    <button class="btn" id="pok">${cur ? "Modifier la date" : "Valider le paiement"}</button>
+    <div style="color:var(--muted);margin-top:4px">${isF ? "Frais de dossier" : "Commission de " + mLabel(m)} · attendu <b style="color:var(--gold2)">${eur(exp)}</b></div>
+    <div class="grid2"><div><label>Date sur le compte</label><input type="date" id="pdate" value="${val}"></div>
+    <div><label>Montant reçu (€)</label><input type="number" inputmode="decimal" step="0.01" id="pamt" value="${esc(amt)}"></div></div>
+    ${next.length ? `<label>Ce paiement couvre aussi</label><select id="pcov"><option value="">Uniquement ${mLabel(m)}</option>${next.map(mm => `<option value="${mm}" ${covered.length && covered[covered.length - 1] === mm ? "selected" : ""}>Jusqu'à ${mLabel(mm)} inclus</option>`).join("")}</select>
+      <div style="color:var(--muted);font-size:12px;margin-top:6px">Ex. 1er paiement au prorata qui couvre plusieurs mois.</div>` : ""}
+    <button class="btn" id="pok">${cur ? "Enregistrer" : "Valider le paiement"}</button>
     ${cur ? `<button class="btn ghost" id="pdel">Annuler ce pointage</button>` : ""}`;
+  const clearCov = () => { for (const mm of covered) delete S.data.pointages[mm][id]; };
   $("#x").onclick = () => dlg.close();
   $("#pok").onclick = () => {
     const v = $("#pdate").value; if (!v) return alert("Choisis la date du paiement.");
-    S.data.pointages[m] ||= {}; S.data.pointages[m][id] = v; S.lastPay = v;
-    if (navigator.vibrate) navigator.vibrate(15);
+    const a = $("#pamt").value.trim(); if (a === "" || isNaN(Number(a))) return alert("Saisis le montant reçu.");
+    clearCov();
+    S.data.pointages[m] ||= {}; S.data.pointages[m][id] = { d: v, a: a };
+    const pc = $("#pcov"); if (pc && pc.value) for (const mm of next) { if (mm > pc.value) break; S.data.pointages[mm] ||= {}; S.data.pointages[mm][id] = { d: v, a: "0", inc: m }; }
+    S.lastPay = v; if (navigator.vibrate) navigator.vibrate(15);
     dlg.close(); render(); save();
   };
-  const del = $("#pdel"); if (del) del.onclick = () => { delete S.data.pointages[m][id]; dlg.close(); render(); save(); };
+  const del = $("#pdel"); if (del) del.onclick = () => { clearCov(); delete S.data.pointages[m][id]; dlg.close(); render(); save(); };
   dlg.showModal(); dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
 }
 function bindTogs() {
@@ -261,14 +281,14 @@ function renderRetards() {
 function renderPointage() {
   if (!S.pointMode) return renderHome();
   const m = S.month, due = dues(m);
-  const att = due.reduce((s, x) => s + x.amt, 0);
+  const att = due.reduce((s, x) => s + (isPaid(x.key, m) ? recv(x, m) : x.amt), 0);
   const paidL = due.filter(x => isPaid(x.key, m)), todo = due.filter(x => !isPaid(x.key, m));
-  const rec = paidL.reduce((s, x) => s + x.amt, 0);
+  const rec = paidL.reduce((s, x) => s + recv(x, m), 0);
   let o = backBar("Coche ce qui figure sur tes bordereaux", "Pointage");
   o += `<div class="hero"><div class="mn"><button id="pm">‹</button><b>${mLabel(m)}</b><button id="nm">›</button></div>
   <div class="ringwrap"><div style="flex:1"><div class="lab">Reçu</div><div class="amt">${eur(rec)}</div><div class="sub">sur ${eur(att)} attendus</div></div>${ring(att ? rec / att : 0)}</div></div>`;
   if (!due.length) o += `<div class="empty">Aucune commission attendue ce mois-ci.</div>`;
-  if (todo.length) { o += `<div class="sec"><h3>À vérifier</h3><span>${eur(att - rec)}</span></div>`; for (const x of todo) o += item(x, m); }
+  if (todo.length) { o += `<div class="sec"><h3>À vérifier</h3><span>${eur(todo.reduce((s, x) => s + x.amt, 0))}</span></div>`; for (const x of todo) o += item(x, m); }
   if (paidL.length) {
     o += `<button class="link" id="sp">${S.showPaid ? "Masquer" : "Voir"} les reçues (${paidL.length})</button>`;
     if (S.showPaid) for (const x of paidL) o += item(x, m);
@@ -283,13 +303,13 @@ function renderPointage() {
 function item(x, m, showMonth) {
   const d = x.d, ok = isPaid(x.key, m);
   return `<div class="item"><div class="ini">${esc(initials(d))}</div><div class="mid"><div class="nm">${esc(nomClient(d))}</div>
-  <div class="ty">${x.frais ? `<span style="color:var(--gold2)">Frais de dossier</span> · ` : ""}${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}${ok && fdate(S.data.pointages[m][x.key]) ? ` · <span style="color:var(--green)">payé le ${fdate(S.data.pointages[m][x.key])}</span>` : ""}</div></div>
-  <div class="val">${eur(x.amt)}</div><button class="chk ${ok ? "on" : ""}" data-tog="${x.key}|${m}" aria-label="Reçue">✓</button></div>`;
+  <div class="ty">${x.frais ? `<span style="color:var(--gold2)">Frais de dossier</span> · ` : ""}${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}${ok ? (pv(m, x.key).inc ? ` · <span style="color:var(--green)">inclus dans le paiement du ${fdate(payDate(pv(m, x.key)))}</span>` : ` · <span style="color:var(--green)">payé le ${fdate(payDate(pv(m, x.key)))}${Math.abs(recv(x, m) - x.amt) > 0.004 ? ` · reçu ${eur(recv(x, m))}` : ""}</span>`) : ""}</div></div>
+  <div class="val">${eur(ok ? recv(x, m) : x.amt)}</div><button class="chk ${ok ? "on" : ""}" data-tog="${x.key}|${m}" aria-label="Reçue">✓</button></div>`;
 }
 
 // ---------- Évolution (CA = commissions générées, exercice civil) ----------
 S.sel = null; S.year = new Date().getFullYear();
-function caMonth(m) { return dues(m).reduce((s, x) => s + x.amt, 0); }
+function caMonth(m) { return dues(m).reduce((s, x) => s + (isPaid(x.key, m) ? recv(x, m) : x.amt), 0); }
 function actifAu(d, m) { return d.dateEffet && d.dateEffet <= m && (!d.dateFin || d.dateFin >= m); }
 function recurrent(m) { return S.data.dossiers.filter(d => actifAu(d, m)).reduce((s, d) => s + commission(d) / step(d), 0); }
 function pct(a, b) { if (!b) return null; return (a - b) / b * 100; }
@@ -301,7 +321,7 @@ function renderEvol() {
   const proj = months.reduce((s, x) => s + x.ca, 0);
   const lastM = Y < +now.slice(0, 4) ? 12 : Y > +now.slice(0, 4) ? 0 : +now.slice(5);
   let prev = 0; for (let i = 1; i <= lastM; i++) prev += caMonth((Y - 1) + "-" + String(i).padStart(2, "0"));
-  const enc = months.filter(x => !x.fut).reduce((s, x) => s + dues(x.m).filter(y => isPaid(y.key, x.m)).reduce((t, y) => t + y.amt, 0), 0);
+  const enc = months.filter(x => !x.fut).reduce((s, x) => s + dues(x.m).filter(y => isPaid(y.key, x.m)).reduce((t, y) => t + recv(y, x.m), 0), 0);
   const rNow = recurrent(now), r12 = recurrent(addM(now, -12)), r6 = recurrent(addM(now, -6));
   const nouveaux = S.data.dossiers.filter(d => (d.dateEffet || "").startsWith(String(Y))).length;
   const sel = months.find(x => x.m === S.sel) || months.find(x => x.m === now) || months[11];
@@ -349,19 +369,20 @@ function seedCom() {
 }
 function comName(id) { if (!id || id === "direct") return "Direct – LS Courtage"; const c = S.data.commerciaux.find(x => x.id === id); return c ? c.nom : "?"; }
 function primeEchOf(d) { return hasEch(d) ? (Number(d.primeEch) || 0) : primeAn(d) * step(d) / 12; }
-function firstPay(d) { let f = null; for (const m in S.data.pointages) { const v = S.data.pointages[m][d.id]; if (/^\d{4}-\d{2}-\d{2}$/.test(v || "") && (!f || v < f)) f = v; } return f; }
-function remu(c, d, payDate) {
+function firstPay(d) { let f = null; for (const m in S.data.pointages) { const v = payDate(S.data.pointages[m][d.id]); if (/^\d{4}-\d{2}-\d{2}$/.test(v || "") && (!f || v < f)) f = v; } return f; }
+function remu(c, d, date, got, inc) {
   const t = Number(c.taux) || 0;
   if (c.mode === "pct_prime") return primeEchOf(d) * t / 100;
-  if (c.mode === "fixe") return payDate === firstPay(d) ? t : 0;
-  return commission(d) * t / 100;
+  if (c.mode === "fixe") return !inc && date === firstPay(d) ? t : 0;
+  return got * t / 100;
 }
 function comLines(c, PM) { // commissions payées sur le compte au cours du mois PM
   const out = [];
   for (const m in S.data.pointages) for (const id in S.data.pointages[m]) {
-    const v = S.data.pointages[m][id]; if (!(v || "").startsWith(PM)) continue;
+    const v = S.data.pointages[m][id], dt = payDate(v); if (!(dt || "").startsWith(PM)) continue;
     if (id.includes("#")) continue; const d = S.data.dossiers.find(x => x.id === id); if (!d || (d.commercialId || "direct") !== c.id) continue;
-    out.push({ d, m, date: v, comm: commission(d), remu: remu(c, d, v) });
+    const got = recv({ key: id, amt: commission(d) }, m), inc = typeof v === "object" && v.inc;
+    out.push({ d, m, date: dt, comm: got, inc, remu: remu(c, d, dt, got, inc) });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -406,7 +427,7 @@ function renderComFiche() {
     <button class="btn sec2" id="exp">⬇ Extraction des dossiers (Excel)</button>`;
   if (!L.length) o += `<div class="empty">Aucune commission encaissée sur ses dossiers en ${mLabel(PM)}.</div>`;
   for (const x of L) o += `<div class="item"><div class="ini">${esc(initials(x.d))}</div><div class="mid"><div class="nm">${esc(nomClient(x.d))}</div>
-    <div class="ty">Échéance ${mLabel(x.m)} · encaissé le ${fdate(x.date)} · comm. ${eur(x.comm)}</div></div><div class="val">${eur(x.remu)}</div></div>`;
+    <div class="ty">Échéance ${mLabel(x.m)} · ${x.inc ? "incluse dans le paiement du " : "encaissé le "}${fdate(x.date)} · comm. ${eur(x.comm)}</div></div><div class="val">${eur(x.remu)}</div></div>`;
   if (nb) o += `<button class="link" id="seed">Voir ses ${nb} dossier${nb > 1 ? "s" : ""}</button>`;
   if (!nb) o += `<button class="btn ghost" id="delc">Supprimer ce commercial</button>`;
   app.innerHTML = o;
