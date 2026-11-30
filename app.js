@@ -38,11 +38,17 @@ function isDue(d, m) {
 }
 function isPaid(id, m) { return !!(S.data.pointages[m] && S.data.pointages[m][id]); }
 function dueList(m) { return S.data.dossiers.filter(d => isDue(d, m)); }
+// Échéances d'un mois : commissions + frais de dossier (une fois, au mois de début du contrat)
+function dues(m) {
+  const out = dueList(m).map(d => ({ d, key: d.id, amt: commission(d), frais: false }));
+  for (const d of S.data.dossiers) if (Number(d.frais) > 0 && d.dateEffet === m) out.push({ d, key: d.id + "#f", amt: Number(d.frais), frais: true });
+  return out;
+}
 function retards() { // commissions échues non pointées (jusqu'au mois en cours, 24 mois max)
   const now = ym(new Date()), out = [];
   for (let i = 0; i <= 24; i++) {
     const m = addM(now, -i);
-    for (const d of dueList(m)) if (!isPaid(d.id, m)) out.push({ d, m });
+    for (const x of dues(m)) if (!isPaid(x.key, m)) out.push({ ...x, m });
   }
   return out;
 }
@@ -121,10 +127,10 @@ function computeRappels() {
     const M = addM(now, k), lst = [];
     for (let i = 0; i <= 24; i++) {
       const m = addM(M, -i);
-      for (const d of dueList(m)) if (!isPaid(d.id, m)) lst.push({ d, m });
+      for (const x of dues(m)) if (!isPaid(x.key, m)) lst.push({ ...x, m });
     }
-    out[M] = { nombre: lst.length, montant: Math.round(lst.reduce((s, r) => s + commission(r.d), 0) * 100) / 100,
-      texte: lst.map(r => `• ${nomClient(r.d)} — ${r.d.typeAssurance} — ${eur(commission(r.d))} (${mLabel(r.m)})`).join("\n") };
+    out[M] = { nombre: lst.length, montant: Math.round(lst.reduce((s, r) => s + r.amt, 0) * 100) / 100,
+      texte: lst.map(r => `• ${nomClient(r.d)} — ${r.d.typeAssurance} — ${eur(r.amt)}${r.frais ? " (frais de dossier)" : ""} (${mLabel(r.m)})`).join("\n") };
   }
   return out;
 }
@@ -188,12 +194,12 @@ function ico(k) { return `<svg width="22" height="22" viewBox="0 0 24 24" fill="
 function fdate(iso) { return /^\d{4}-\d{2}-\d{2}$/.test(iso || "") ? iso.split("-").reverse().join("/") : ""; }
 S.lastPay = null;
 function payDialog(id, m) {
-  const d = S.data.dossiers.find(x => x.id === id); if (!d) return;
+  const d = S.data.dossiers.find(x => x.id === id.split("#")[0]); if (!d) return; const isF = id.endsWith("#f");
   const cur = S.data.pointages[m] && S.data.pointages[m][id];
   const val = /^\d{4}-\d{2}-\d{2}$/.test(cur || "") ? cur : (S.lastPay || new Date().toISOString().slice(0, 10));
   const body = $("#dlgBody"), dlg = $("#dlg");
   body.innerHTML = `<div class="grab"></div><div class="dh"><b>${esc(nomClient(d))}</b><button class="x" id="x">✕</button></div>
-    <div class="muted" style="color:var(--muted);margin-top:4px">Commission de ${mLabel(m)} · <b style="color:var(--gold2)">${eur(commission(d))}</b></div>
+    <div class="muted" style="color:var(--muted);margin-top:4px">${isF ? "Frais de dossier" : "Commission de " + mLabel(m)} · <b style="color:var(--gold2)">${eur(isF ? Number(d.frais) : commission(d))}</b></div>
     <label>Date du paiement sur le compte bancaire</label><input type="date" id="pdate" value="${val}">
     <button class="btn" id="pok">${cur ? "Modifier la date" : "Valider le paiement"}</button>
     ${cur ? `<button class="btn ghost" id="pdel">Annuler ce pointage</button>` : ""}`;
@@ -213,7 +219,7 @@ function bindTogs() {
 function backBar(sub, title) { return `<div class="top"><button class="back" id="bk">‹</button><div style="flex:1;margin-left:12px"><div class="hello">${sub}</div><div class="title">${title}</div></div></div>`; }
 function renderHome() {
   const now = ym(new Date()), hr = new Date().getHours();
-  const todo = dueList(now).filter(d => !isPaid(d.id, now)).length;
+  const todo = dues(now).filter(x => !isPaid(x.key, now)).length;
   const late = retards().filter(r => r.m < now);
   const Y = new Date().getFullYear(); let ca = 0; for (let i = 1; i <= +now.slice(5); i++) ca += caMonth(Y + "-" + String(i).padStart(2, "0"));
   const actifs = S.data.dossiers.filter(d => actifAu(d, now) || d.dateEffet > now).length;
@@ -244,9 +250,9 @@ function renderRetards() {
   let o = backBar("Commissions échues non reçues", "Retards");
   if (!late.length) o += `<div class="empty">Aucun retard de paiement 🎉</div>`;
   else {
-    o += `<div class="hero" style="padding:18px 22px"><div class="lab">Total en retard</div><div class="amt" style="color:var(--orange)">${eur(late.reduce((s, r) => s + commission(r.d), 0))}</div><div class="sub">${late.length} commission${late.length > 1 ? "s" : ""} · coche dès qu'elle apparaît sur un bordereau</div></div>`;
+    o += `<div class="hero" style="padding:18px 22px"><div class="lab">Total en retard</div><div class="amt" style="color:var(--orange)">${eur(late.reduce((s, r) => s + r.amt, 0))}</div><div class="sub">${late.length} commission${late.length > 1 ? "s" : ""} · coche dès qu'elle apparaît sur un bordereau</div></div>`;
     let cur = "";
-    for (const r of late) { if (r.m !== cur) { cur = r.m; o += `<div class="sec"><h3 style="text-transform:capitalize">${mLabel(r.m)}</h3><span></span></div>`; } o += item(r.d, r.m); }
+    for (const r of late) { if (r.m !== cur) { cur = r.m; o += `<div class="sec"><h3 style="text-transform:capitalize">${mLabel(r.m)}</h3><span></span></div>`; } o += item(r, r.m); }
   }
   app.innerHTML = o;
   $("#bk").onclick = () => { S.view = "pointage"; render(); };
@@ -254,18 +260,18 @@ function renderRetards() {
 }
 function renderPointage() {
   if (!S.pointMode) return renderHome();
-  const m = S.month, due = dueList(m);
-  const att = due.reduce((s, d) => s + commission(d), 0);
-  const paidL = due.filter(d => isPaid(d.id, m)), todo = due.filter(d => !isPaid(d.id, m));
-  const rec = paidL.reduce((s, d) => s + commission(d), 0);
+  const m = S.month, due = dues(m);
+  const att = due.reduce((s, x) => s + x.amt, 0);
+  const paidL = due.filter(x => isPaid(x.key, m)), todo = due.filter(x => !isPaid(x.key, m));
+  const rec = paidL.reduce((s, x) => s + x.amt, 0);
   let o = backBar("Coche ce qui figure sur tes bordereaux", "Pointage");
   o += `<div class="hero"><div class="mn"><button id="pm">‹</button><b>${mLabel(m)}</b><button id="nm">›</button></div>
   <div class="ringwrap"><div style="flex:1"><div class="lab">Reçu</div><div class="amt">${eur(rec)}</div><div class="sub">sur ${eur(att)} attendus</div></div>${ring(att ? rec / att : 0)}</div></div>`;
   if (!due.length) o += `<div class="empty">Aucune commission attendue ce mois-ci.</div>`;
-  if (todo.length) { o += `<div class="sec"><h3>À vérifier</h3><span>${eur(att - rec)}</span></div>`; for (const d of todo) o += item(d, m); }
+  if (todo.length) { o += `<div class="sec"><h3>À vérifier</h3><span>${eur(att - rec)}</span></div>`; for (const x of todo) o += item(x, m); }
   if (paidL.length) {
     o += `<button class="link" id="sp">${S.showPaid ? "Masquer" : "Voir"} les reçues (${paidL.length})</button>`;
-    if (S.showPaid) for (const d of paidL) o += item(d, m);
+    if (S.showPaid) for (const x of paidL) o += item(x, m);
   }
   app.innerHTML = o;
   $("#bk").onclick = () => { S.pointMode = false; render(); };
@@ -274,16 +280,16 @@ function renderPointage() {
   $("#nm").onclick = () => { S.month = addM(S.month, 1); render(); };
   bindTogs();
 }
-function item(d, m, showMonth) {
-  const ok = isPaid(d.id, m);
+function item(x, m, showMonth) {
+  const d = x.d, ok = isPaid(x.key, m);
   return `<div class="item"><div class="ini">${esc(initials(d))}</div><div class="mid"><div class="nm">${esc(nomClient(d))}</div>
-  <div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}${ok && fdate(S.data.pointages[m][d.id]) ? ` · <span style="color:var(--green)">payé le ${fdate(S.data.pointages[m][d.id])}</span>` : ""}</div></div>
-  <div class="val">${eur(commission(d))}</div><button class="chk ${ok ? "on" : ""}" data-tog="${d.id}|${m}" aria-label="Reçue">✓</button></div>`;
+  <div class="ty">${x.frais ? `<span style="color:var(--gold2)">Frais de dossier</span> · ` : ""}${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}${ok && fdate(S.data.pointages[m][x.key]) ? ` · <span style="color:var(--green)">payé le ${fdate(S.data.pointages[m][x.key])}</span>` : ""}</div></div>
+  <div class="val">${eur(x.amt)}</div><button class="chk ${ok ? "on" : ""}" data-tog="${x.key}|${m}" aria-label="Reçue">✓</button></div>`;
 }
 
 // ---------- Évolution (CA = commissions générées, exercice civil) ----------
 S.sel = null; S.year = new Date().getFullYear();
-function caMonth(m) { return dueList(m).reduce((s, d) => s + commission(d), 0); }
+function caMonth(m) { return dues(m).reduce((s, x) => s + x.amt, 0); }
 function actifAu(d, m) { return d.dateEffet && d.dateEffet <= m && (!d.dateFin || d.dateFin >= m); }
 function recurrent(m) { return S.data.dossiers.filter(d => actifAu(d, m)).reduce((s, d) => s + commission(d) / step(d), 0); }
 function pct(a, b) { if (!b) return null; return (a - b) / b * 100; }
@@ -295,7 +301,7 @@ function renderEvol() {
   const proj = months.reduce((s, x) => s + x.ca, 0);
   const lastM = Y < +now.slice(0, 4) ? 12 : Y > +now.slice(0, 4) ? 0 : +now.slice(5);
   let prev = 0; for (let i = 1; i <= lastM; i++) prev += caMonth((Y - 1) + "-" + String(i).padStart(2, "0"));
-  const enc = months.filter(x => !x.fut).reduce((s, x) => s + dueList(x.m).filter(d => isPaid(d.id, x.m)).reduce((t, d) => t + commission(d), 0), 0);
+  const enc = months.filter(x => !x.fut).reduce((s, x) => s + dues(x.m).filter(y => isPaid(y.key, x.m)).reduce((t, y) => t + y.amt, 0), 0);
   const rNow = recurrent(now), r12 = recurrent(addM(now, -12)), r6 = recurrent(addM(now, -6));
   const nouveaux = S.data.dossiers.filter(d => (d.dateEffet || "").startsWith(String(Y))).length;
   const sel = months.find(x => x.m === S.sel) || months.find(x => x.m === now) || months[11];
@@ -354,7 +360,7 @@ function comLines(c, PM) { // commissions payées sur le compte au cours du mois
   const out = [];
   for (const m in S.data.pointages) for (const id in S.data.pointages[m]) {
     const v = S.data.pointages[m][id]; if (!(v || "").startsWith(PM)) continue;
-    const d = S.data.dossiers.find(x => x.id === id); if (!d || (d.commercialId || "direct") !== c.id) continue;
+    if (id.includes("#")) continue; const d = S.data.dossiers.find(x => x.id === id); if (!d || (d.commercialId || "direct") !== c.id) continue;
     out.push({ d, m, date: v, comm: commission(d), remu: remu(c, d, v) });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
@@ -449,6 +455,7 @@ function openForm(d) {
     <label>Début du contrat</label><input id="f_dateEffet" type="month" value="${esc(d.dateEffet)}">
     <div class="grid2"><div><label id="lp">Prime TTC / mois</label><input id="f_primeEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.primeEch)}" placeholder="0,00"></div>
     <div><label id="lc">Commission / mois</label><input id="f_commEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.commEch)}" placeholder="0,00"></div></div>
+    <label>Frais de dossier (€)</label><input id="f_frais" type="number" inputmode="decimal" step="0.01" value="${esc(d.frais || "")}" placeholder="Facultatif — payé une fois à la signature">
     <label class="swl"><input type="checkbox" id="cc" ${d.coc ? "checked" : ""}><span class="sw"></span>Co-courtage</label>
     <div id="ccbox" ${d.coc ? "" : "hidden"}><div class="grid2"><div><label>Société de co-courtage</label><input id="f_partenaire" value="${esc(d.partenaire || "")}" placeholder="Nom du cabinet partenaire" list="parlist" autocomplete="off"><datalist id="parlist">${[...new Set(S.data.dossiers.map(x => x.partenaire).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join("")}</datalist></div>
     <div><label>Ma part %</label><input id="f_part" type="number" inputmode="decimal" step="0.01" value="${esc(d.part ?? 50)}"></div></div></div>
@@ -478,6 +485,7 @@ function openForm(d) {
       if (!(Number(d.commEch) > 0)) return alert("Renseigne le montant de la commission.");
       if (d.coc && !(Number(d.part) > 0 && Number(d.part) <= 100)) return alert("Renseigne ta part (entre 1 et 100 %).");
       if (!d.coc) { delete d.partenaire; delete d.part; }
+      if (!(Number(d.frais) > 0)) delete d.frais;
       delete d.prime; delete d.taux;
       if (!d.dateEffet) return alert("Renseigne le mois de début du contrat.");
       const i = S.data.dossiers.findIndex(x => x.id === d.id);
@@ -488,7 +496,7 @@ function openForm(d) {
     if (del) del.onclick = () => {
       if (!confirm("Supprimer définitivement ce dossier ?")) return;
       S.data.dossiers = S.data.dossiers.filter(x => x.id !== d.id);
-      for (const m in S.data.pointages) delete S.data.pointages[m][d.id];
+      for (const m in S.data.pointages) { delete S.data.pointages[m][d.id]; delete S.data.pointages[m][d.id + "#f"]; }
       dlg.close(); render(); save();
     };
   };
@@ -497,9 +505,9 @@ function openForm(d) {
 }
 
 function exportCSV() {
-  const cols = ["Client", "Type client", "Type assurance", "Compagnie", "N° contrat", "Prime par échéance", "Prime annuelle", "Versement", "Ma commission par échéance", "Co-courtage", "Société de co-courtage", "Ma part %", "Commercial", "1ère commission", "Résiliation", "Notes"];
+  const cols = ["Client", "Type client", "Type assurance", "Compagnie", "N° contrat", "Prime par échéance", "Prime annuelle", "Versement", "Ma commission par échéance", "Co-courtage", "Société de co-courtage", "Ma part %", "Apporteur", "Frais de dossier", "1ère commission", "Résiliation", "Notes"];
   const rows = S.data.dossiers.map(d => [nomClient(d), d.typeClient === "societe" ? "Société" : "Particulier", d.typeAssurance, d.compagnie, d.numeroContrat,
-    (primeAn(d) * step(d) / 12).toFixed(2).replace(".", ","), primeAn(d).toFixed(2).replace(".", ","), d.frequence, commission(d).toFixed(2).replace(".", ","), d.coc ? "Oui" : "Non", d.partenaire || "", d.coc ? d.part : 100, comName(d.commercialId), d.dateEffet, d.dateFin, d.notes]);
+    (primeAn(d) * step(d) / 12).toFixed(2).replace(".", ","), primeAn(d).toFixed(2).replace(".", ","), d.frequence, commission(d).toFixed(2).replace(".", ","), d.coc ? "Oui" : "Non", d.partenaire || "", d.coc ? d.part : 100, comName(d.commercialId), String(d.frais || "").replace(".", ","), d.dateEffet, d.dateFin, d.notes]);
   const csv = "﻿" + [cols, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
