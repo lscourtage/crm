@@ -452,10 +452,27 @@ function renderDossiers() {
   for (const d of list) o += `<div class="item" data-edit="${d.id}" style="${d.dateFin && d.dateFin < ym(new Date()) ? "opacity:.45" : ""}"><div class="ini">${esc(initials(d))}</div>
     <div class="mid"><div class="nm">${esc(nomClient(d))}</div><div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">co-courtage ${esc(d.part)} %</span>` : ""}${d.dateEffet > ym(new Date()) ? ` · <span style="color:var(--gold)">débute ${mLabel(d.dateEffet)}</span>` : ""}</div></div><div class="val">${eur(commission(d))}<div class="ty">/ ${{mensuelle:"mois",trimestrielle:"trim.",semestrielle:"sem.",annuelle:"an"}[d.frequence]}</div></div></div>`;
   if (S.data.dossiers.length) o += `<button class="link" id="csv">Exporter vers Excel</button>`;
+  o += `<button class="link" id="imp" style="color:var(--muted)">Importer un fichier de dossiers</button><input type="file" id="impf" accept=".json,application/json" hidden>`;
   app.innerHTML = o;
   const qi = $("#q"); if (qi) qi.oninput = () => { S.q = qi.value; renderDossiers(); bindTop(); const n = $("#q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   app.querySelectorAll("[data-edit]").forEach(c => c.onclick = () => openForm(S.data.dossiers.find(d => d.id === c.dataset.edit)));
   const csv = $("#csv"); if (csv) csv.onclick = exportCSV;
+  $("#imp").onclick = () => $("#impf").click();
+  $("#impf").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    let j; try { j = JSON.parse(await f.text()); } catch (er) { return alert("Fichier illisible."); }
+    if (!j || j.type !== "crm-import" || !Array.isArray(j.dossiers)) return alert("Ce n'est pas un fichier d'import du CRM.");
+    const norm = x => (x || "").toString().trim().toUpperCase();
+    let add = 0, upd = 0;
+    for (const n of j.dossiers) {
+      const ex = S.data.dossiers.find(d => (n.numeroContrat && norm(d.numeroContrat) === norm(n.numeroContrat)) || (norm(nomClient(d)) && norm(nomClient(d)) === norm(nomClient(n)) && norm(d.compagnie) === norm(n.compagnie)));
+      if (ex) { const id = ex.id; Object.assign(ex, n, { id }); if (!n.coc) { delete ex.partenaire; delete ex.part; } if (!n.frais) delete ex.frais; upd++; }
+      else { S.data.dossiers.push({ ...n }); add++; }
+    }
+    e.target.value = "";
+    if (!confirm(`${add} dossier(s) à ajouter et ${upd} à mettre à jour. Valider l'import ?`)) { await load(); return render(); }
+    render(); save(); alert("Import terminé ✅");
+  };
 }
 function openForm(d) {
   const isNew = !d;
