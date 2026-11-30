@@ -3,7 +3,8 @@
    (Apps/<nom de l'app>/crm-assurance.json). Connexion Microsoft (MFA géré par le compte Microsoft). */
 
 const SCOPES = ["User.Read", "Files.ReadWrite.AppFolder"];
-const FILE = "https://graph.microsoft.com/v1.0/me/drive/special/approot:/crm-assurance.json";
+const GRAPH = "https://graph.microsoft.com/v1.0";
+let FILE = null; // résolu au chargement via l'ID du dossier d'application
 const TYPES = ["Auto", "Moto", "Flotte automobile", "Habitation", "PNO (propriétaire non occupant)", "Multirisque pro", "RC Pro", "Décennale", "Dommages-ouvrage", "Santé", "Mutuelle collective", "Prévoyance", "Prévoyance collective", "Assurance emprunteur", "Assurance vie", "Homme clé", "Cyber", "Autre"];
 const FREQ = { mensuelle: 1, trimestrielle: 3, semestrielle: 6, annuelle: 12 };
 const IDLE_LOCK_MIN = 10; // verrouillage auto après 10 min d'inactivité
@@ -78,11 +79,28 @@ function logout() {
 }
 
 // ---------- stockage OneDrive ----------
+async function graphErr(r, what) {
+  let code = ""; try { const j = await r.json(); code = (j.error && (j.error.code + " : " + j.error.message)) || ""; } catch (e) {}
+  return new Error(what + " (" + r.status + ") " + code);
+}
+async function ensureAppFolder(t) {
+  // Crée/obtient le dossier d'application OneDrive (Applications/CRM Assurance)
+  let r = await fetch(GRAPH + "/me/drive/special/approot", { headers: { Authorization: "Bearer " + t } });
+  if (r.status === 404) {
+    const d = await fetch(GRAPH + "/me/drive", { headers: { Authorization: "Bearer " + t } });
+    if (!d.ok) throw new Error("Ton OneDrive n'est pas encore activé. Ouvre une fois onedrive.live.com avec ce compte, puis réessaie.");
+    r = await fetch(GRAPH + "/me/drive/special/approot", { headers: { Authorization: "Bearer " + t } });
+  }
+  if (!r.ok) throw await graphErr(r, "Accès OneDrive impossible");
+  const f = await r.json();
+  FILE = GRAPH + "/me/drive/items/" + f.id + ":/crm-assurance.json:";
+}
 async function load() {
   const t = await token();
+  await ensureAppFolder(t);
   const r = await fetch(FILE, { headers: { Authorization: "Bearer " + t } });
   if (r.status === 404) { S.data = { version: 1, dossiers: [], pointages: {} }; S.etag = null; save(); return; }
-  if (!r.ok) throw new Error("Lecture OneDrive impossible (" + r.status + ")");
+  if (!r.ok) throw await graphErr(r, "Lecture OneDrive impossible");
   const meta = await r.json();
   S.etag = meta.eTag;
   const c = await fetch(meta["@microsoft.graph.downloadUrl"]);
@@ -112,9 +130,9 @@ function save() {
     const t = await token();
     const h = { Authorization: "Bearer " + t, "Content-Type": "application/json" };
     if (S.etag) h["If-Match"] = S.etag;
-    const r = await fetch(FILE + ":/content", { method: "PUT", headers: h, body: JSON.stringify(S.data) });
+    const r = await fetch(FILE + "/content", { method: "PUT", headers: h, body: JSON.stringify(S.data) });
     if (r.status === 412) { alert("Les données ont été modifiées depuis un autre appareil. Rechargement."); await load(); render(); return; }
-    if (!r.ok) { alert("⚠️ Enregistrement échoué (" + r.status + "). Vérifie ta connexion."); return; }
+    if (!r.ok) { alert("⚠️ Enregistrement échoué. " + (await graphErr(r, "")).message); return; }
     S.etag = (await r.json()).eTag;
   }).catch(e => alert("⚠️ Enregistrement échoué : " + e.message));
   return saving;
