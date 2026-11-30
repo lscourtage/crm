@@ -26,7 +26,8 @@ function nomClient(d) { return d.typeClient === "societe" ? d.societe : [d.nom, 
 function step(d) { return FREQ[d.frequence] || 1; }
 // Montants saisis tels qu'ils figurent sur le bordereau (par échéance). Anciennes fiches : calcul prime × taux.
 function hasEch(d) { return d.commEch !== undefined && d.commEch !== ""; }
-function commission(d) { return hasEch(d) ? (Number(d.commEch) || 0) : (Number(d.prime) || 0) * (Number(d.taux) || 0) / 100 * step(d) / 12; }
+function partCoc(d) { return d.coc ? (Number(d.part) || 0) / 100 : 1; }
+function commission(d) { return hasEch(d) ? (Number(d.commEch) || 0) * partCoc(d) : (Number(d.prime) || 0) * (Number(d.taux) || 0) / 100 * step(d) / 12; }
 function primeAn(d) { return hasEch(d) ? (Number(d.primeEch) || 0) * 12 / step(d) : (Number(d.prime) || 0); }
 function isDue(d, m) {
   if (!d.dateEffet) return false;
@@ -258,7 +259,7 @@ function renderPointage() {
 function item(d, m, showMonth) {
   const ok = isPaid(d.id, m);
   return `<div class="item"><div class="ini">${esc(initials(d))}</div><div class="mid"><div class="nm">${esc(nomClient(d))}</div>
-  <div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${showMonth ? " · " + mLabel(m) : ""}</div></div>
+  <div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}</div></div>
   <div class="val">${eur(commission(d))}</div><button class="chk ${ok ? "on" : ""}" data-tog="${d.id}|${m}" aria-label="Reçue">✓</button></div>`;
 }
 
@@ -315,7 +316,7 @@ function renderEvol() {
 }
 function renderDossiers() {
   const q = S.q.toLowerCase();
-  const list = S.data.dossiers.filter(d => !q || [nomClient(d), d.typeAssurance, d.compagnie, d.numeroContrat].join(" ").toLowerCase().includes(q))
+  const list = S.data.dossiers.filter(d => !q || [nomClient(d), d.typeAssurance, d.compagnie, d.numeroContrat, d.partenaire].join(" ").toLowerCase().includes(q))
     .sort((a, b) => nomClient(a).localeCompare(nomClient(b)));
   const actifs = S.data.dossiers.filter(d => !d.dateFin || d.dateFin >= ym(new Date()));
   const totC = actifs.reduce((s, d) => s + commission(d) * 12 / step(d), 0);
@@ -323,7 +324,7 @@ function renderDossiers() {
   if (S.data.dossiers.length) o += `<input class="search" id="q" placeholder="Rechercher" value="${esc(S.q)}">`;
   if (!list.length) o += `<div class="empty">${S.data.dossiers.length ? "Aucun résultat." : "Aucun dossier pour l'instant."}</div>`;
   for (const d of list) o += `<div class="item" data-edit="${d.id}" style="${d.dateFin && d.dateFin < ym(new Date()) ? "opacity:.45" : ""}"><div class="ini">${esc(initials(d))}</div>
-    <div class="mid"><div class="nm">${esc(nomClient(d))}</div><div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.dateEffet > ym(new Date()) ? ` · <span style="color:var(--gold)">débute ${mLabel(d.dateEffet)}</span>` : ""}</div></div><div class="val">${eur(commission(d))}<div class="ty">/ ${{mensuelle:"mois",trimestrielle:"trim.",semestrielle:"sem.",annuelle:"an"}[d.frequence]}</div></div></div>`;
+    <div class="mid"><div class="nm">${esc(nomClient(d))}</div><div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">co-courtage ${esc(d.part)} %</span>` : ""}${d.dateEffet > ym(new Date()) ? ` · <span style="color:var(--gold)">débute ${mLabel(d.dateEffet)}</span>` : ""}</div></div><div class="val">${eur(commission(d))}<div class="ty">/ ${{mensuelle:"mois",trimestrielle:"trim.",semestrielle:"sem.",annuelle:"an"}[d.frequence]}</div></div></div>`;
   if (S.data.dossiers.length) o += `<button class="link" id="csv">Exporter vers Excel</button>`;
   app.innerHTML = o;
   const qi = $("#q"); if (qi) qi.oninput = () => { S.q = qi.value; renderDossiers(); bindTop(); const n = $("#q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
@@ -348,6 +349,9 @@ function openForm(d) {
     <label>Début du contrat</label><input id="f_dateEffet" type="month" value="${esc(d.dateEffet)}">
     <div class="grid2"><div><label id="lp">Prime TTC / mois</label><input id="f_primeEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.primeEch)}" placeholder="0,00"></div>
     <div><label id="lc">Commission / mois</label><input id="f_commEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.commEch)}" placeholder="0,00"></div></div>
+    <label class="swl"><input type="checkbox" id="cc" ${d.coc ? "checked" : ""}><span class="sw"></span>Co-courtage</label>
+    <div id="ccbox" ${d.coc ? "" : "hidden"}><div class="grid2"><div><label>Courtier partenaire</label><input id="f_partenaire" value="${esc(d.partenaire || "")}" placeholder="Qui reçoit la commission"></div>
+    <div><label>Ma part %</label><input id="f_part" type="number" inputmode="decimal" step="0.01" value="${esc(d.part ?? 50)}"></div></div></div>
     <div id="opts" ${more ? "" : "hidden"}>
       <label>Versement de la commission</label><select id="f_frequence">${Object.keys(FREQ).map(f => `<option value="${f}" ${f === d.frequence ? "selected" : ""}>${f[0].toUpperCase() + f.slice(1)}</option>`).join("")}</select>
       <label>N° contrat</label><input id="f_numeroContrat" value="${esc(d.numeroContrat)}">
@@ -357,10 +361,11 @@ function openForm(d) {
     ${more ? "" : `<button class="link" id="more" style="text-align:left">+ Plus d'options</button>`}
     <div class="calc" id="calc"></div>
     <button class="btn" id="ok">Enregistrer</button>${isNew ? "" : `<button class="btn ghost" id="del">Supprimer le dossier</button>`}`;
-    const read = () => body.querySelectorAll("[id^=f_]").forEach(i => d[i.id.slice(2)] = i.value.trim());
+    const read = () => { body.querySelectorAll("[id^=f_]").forEach(i => d[i.id.slice(2)] = i.value.trim()); d.coc = $("#cc").checked; };
     const per = { mensuelle: "mois", trimestrielle: "trimestre", semestrielle: "semestre", annuelle: "an" };
-    const upd = () => { read(); $("#lp").textContent = "Prime TTC / " + per[d.frequence]; $("#lc").textContent = "Commission / " + per[d.frequence];
-      $("#calc").innerHTML = `Sur un an <b>${eur(commission(d) * 12 / step(d))}</b>de commission · ${eur(primeAn(d))} de prime`; };
+    const upd = () => { read(); $("#lp").textContent = "Prime TTC / " + per[d.frequence]; $("#lc").textContent = (d.coc ? "Commission totale / " : "Commission / ") + per[d.frequence]; $("#ccbox").hidden = !d.coc;
+      $("#calc").innerHTML = d.coc ? `Ta part <b>${eur(commission(d))}</b>par ${per[d.frequence]} · ${eur(commission(d) * 12 / step(d))} sur un an` : `Sur un an <b>${eur(commission(d) * 12 / step(d))}</b>de commission · ${eur(primeAn(d))} de prime`; };
+    $("#cc").onchange = upd;
     body.querySelectorAll("input,select").forEach(i => i.oninput = upd); upd();
     body.querySelectorAll("[data-tc]").forEach(b => b.onclick = () => { read(); d.typeClient = b.dataset.tc; draw(); });
     const mo = $("#more"); if (mo) mo.onclick = () => { read(); more = true; draw(); };
@@ -371,6 +376,8 @@ function openForm(d) {
       if (!d.compagnie) return alert("Renseigne la compagnie.");
       if (!(Number(d.primeEch) > 0)) return alert("Renseigne le montant de la prime.");
       if (!(Number(d.commEch) > 0)) return alert("Renseigne le montant de la commission.");
+      if (d.coc && !(Number(d.part) > 0 && Number(d.part) <= 100)) return alert("Renseigne ta part (entre 1 et 100 %).");
+      if (!d.coc) { delete d.partenaire; delete d.part; }
       delete d.prime; delete d.taux;
       if (!d.dateEffet) return alert("Renseigne le mois de début du contrat.");
       const i = S.data.dossiers.findIndex(x => x.id === d.id);
@@ -390,9 +397,9 @@ function openForm(d) {
 }
 
 function exportCSV() {
-  const cols = ["Client", "Type client", "Type assurance", "Compagnie", "N° contrat", "Prime par échéance", "Prime annuelle", "Versement", "Commission par échéance", "1ère commission", "Résiliation", "Notes"];
+  const cols = ["Client", "Type client", "Type assurance", "Compagnie", "N° contrat", "Prime par échéance", "Prime annuelle", "Versement", "Ma commission par échéance", "Co-courtage", "Courtier partenaire", "Ma part %", "1ère commission", "Résiliation", "Notes"];
   const rows = S.data.dossiers.map(d => [nomClient(d), d.typeClient === "societe" ? "Société" : "Particulier", d.typeAssurance, d.compagnie, d.numeroContrat,
-    (primeAn(d) * step(d) / 12).toFixed(2).replace(".", ","), primeAn(d).toFixed(2).replace(".", ","), d.frequence, commission(d).toFixed(2).replace(".", ","), d.dateEffet, d.dateFin, d.notes]);
+    (primeAn(d) * step(d) / 12).toFixed(2).replace(".", ","), primeAn(d).toFixed(2).replace(".", ","), d.frequence, commission(d).toFixed(2).replace(".", ","), d.coc ? "Oui" : "Non", d.partenaire || "", d.coc ? d.part : 100, d.dateEffet, d.dateFin, d.notes]);
   const csv = "﻿" + [cols, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
