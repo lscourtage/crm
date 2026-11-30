@@ -202,8 +202,8 @@ function renderHome() {
   const tiles = [
     ["new", "plus", "Nouveau dossier", "Ajouter un contrat", ""],
     ["point", "check", "Pointer le mois", todo ? `${todo} à vérifier` : "Tout est à jour", todo ? "warn" : "ok"],
-    ["late", "clock", "Retards de paiement", late.length ? `${late.length} commission${late.length > 1 ? "s" : ""} · ${eur(late.reduce((s, r) => s + commission(r.d), 0))}` : "Aucun retard", late.length ? "red" : "ok"],
-    ["ca", "chart", "Chiffre d'affaires", `${Y} : ${eur(ca)}`, ""],
+    ["late", "clock", "Retards de paiement", late.length ? `${late.length} en retard` : "Aucun retard", late.length ? "red" : "ok"],
+    ["ca", "chart", "Chiffre d'affaires", "Évolution et croissance", ""],
     ["dos", "folder", "Mes dossiers", `${actifs} dossier${actifs > 1 ? "s" : ""}`, ""],
     ["find", "search", "Rechercher", "Un client, une compagnie", ""]
   ];
