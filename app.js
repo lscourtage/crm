@@ -375,7 +375,7 @@ function renderCom() {
     const L = comLines(c, PM), tot = L.reduce((s, x) => s + x.remu, 0), nb = S.data.dossiers.filter(d => d.commercialId === c.id).length;
     o += `<div class="item" data-com="${c.id}"><div class="ini">${esc(c.nom.split(/\s+/).map(w => w[0]).join("").slice(0, 2))}</div><div class="mid"><div class="nm">${esc(c.nom)}</div>
       <div class="ty">${nb} dossier${nb > 1 ? "s" : ""} · ${c.taux === "" ? `<span style="color:var(--orange)">rémunération à définir</span>` : esc(c.mode === "fixe" ? eur(c.taux) + " par contrat" : c.taux + " " + MODES[c.mode])}</div></div>
-      <div class="val">${eur(tot)}<div class="ty">à payer</div></div></div>`;
+      <div class="val">${eur(tot)}<div class="ty">${S.data.versements && S.data.versements[c.id + "|" + PM] ? `<span style="color:var(--green)">versé ✓</span>` : "à payer"}</div></div></div>`;
   }
   const nbD = S.data.dossiers.filter(d => (d.commercialId || "direct") === "direct").length;
   o += `<div class="item" style="opacity:.8"><div class="ini">LS</div><div class="mid"><div class="nm">Direct – LS Courtage</div><div class="ty">${nbD} dossier${nbD > 1 ? "s" : ""} · pas de rémunération</div></div></div>`;
@@ -391,17 +391,22 @@ function renderComFiche() {
   const c = S.data.commerciaux.find(x => x.id === S.comId); if (!c) { S.comId = null; return renderCom(); }
   const PM = S.payMonth, L = comLines(c, PM), tot = L.reduce((s, x) => s + x.remu, 0);
   const nb = S.data.dossiers.filter(d => d.commercialId === c.id).length;
+  S.data.versements ||= {}; const vk = c.id + "|" + PM, vr = S.data.versements[vk];
   let o = backBar("Fiche commercial", esc(c.nom));
   o += `<div class="stat" style="margin-bottom:12px"><div class="sl">Mode de rémunération</div>
     <select id="cmode" style="margin-top:8px">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${c.mode === k ? "selected" : ""}>${v}</option>`).join("")}</select>
     <label id="clab">${c.mode === "fixe" ? "Montant par contrat (€)" : "Taux (%)"}</label><input id="ctaux" type="number" inputmode="decimal" step="0.01" value="${esc(c.taux)}" placeholder="${c.mode === "fixe" ? "Ex. 50" : "Ex. 30"}">
     <div class="sl" style="margin-top:10px">${c.mode === "fixe" ? "Versé une fois, au 1er paiement encaissé du contrat." : c.mode === "pct_prime" ? "Calculé sur la prime de chaque échéance encaissée." : "Calculé sur ta commission réellement encaissée (ta part en co-courtage)."}</div></div>`;
   o += `<div class="hero"><div class="mn"><button id="pm">‹</button><b style="text-transform:none">Payé en ${mLabel(PM)}</b><button id="nm">›</button></div>
-    <div class="lab">À lui verser</div><div class="amt">${eur(tot)}</div><div class="sub">${L.length} commission${L.length > 1 ? "s" : ""} encaissée${L.length > 1 ? "s" : ""} ce mois-ci · ${nb} dossier${nb > 1 ? "s" : ""} apporté${nb > 1 ? "s" : ""}</div></div>`;
+    <div class="lab">À lui verser</div><div class="amt">${eur(tot)}</div><div class="sub">${L.length} commission${L.length > 1 ? "s" : ""} encaissée${L.length > 1 ? "s" : ""} ce mois-ci · ${nb} dossier${nb > 1 ? "s" : ""} apporté${nb > 1 ? "s" : ""}</div></div>
+    ${vr ? `<div class="stat" style="margin-top:12px;border-color:#4ade9b44"><div class="sl">Versé au commercial</div><div class="sv" style="font-size:16px;color:var(--green)">Le ${fdate(vr.date)} · ${eur(vr.montant)}</div>
+      ${Math.abs(tot - vr.montant) > 0.004 ? `<div class="sl" style="color:var(--orange);margin-top:6px">Le montant a changé depuis : reste ${eur(tot - vr.montant)} à régulariser</div>` : ""}
+      <button class="link" id="ver" style="text-align:left;padding:8px 0 0">Modifier</button></div>`
+    : `<button class="btn" id="ver" ${L.length ? "" : "disabled style=\"opacity:.4\""}>Marquer comme versé</button>`}
+    <button class="btn sec2" id="exp">⬇ Extraction des dossiers (Excel)</button>`;
   if (!L.length) o += `<div class="empty">Aucune commission encaissée sur ses dossiers en ${mLabel(PM)}.</div>`;
   for (const x of L) o += `<div class="item"><div class="ini">${esc(initials(x.d))}</div><div class="mid"><div class="nm">${esc(nomClient(x.d))}</div>
-    <div class="ty">Échéance ${mLabel(x.m)} · payé le ${fdate(x.date)} · comm. ${eur(x.comm)}</div></div><div class="val">${eur(x.remu)}</div></div>`;
-  if (L.length) o += `<button class="link" id="exp">Exporter vers Excel</button>`;
+    <div class="ty">Échéance ${mLabel(x.m)} · encaissé le ${fdate(x.date)} · comm. ${eur(x.comm)}</div></div><div class="val">${eur(x.remu)}</div></div>`;
   if (!nb) o += `<button class="btn ghost" id="delc">Supprimer ce commercial</button>`;
   app.innerHTML = o;
   $("#bk").onclick = () => { S.comId = null; render(); };
@@ -409,11 +414,27 @@ function renderComFiche() {
   $("#nm").onclick = () => { S.payMonth = addM(PM, 1); render(); };
   $("#cmode").onchange = e => { c.mode = e.target.value; render(); save(); };
   $("#ctaux").onchange = e => { c.taux = e.target.value.trim(); render(); save(); };
-  const ex = $("#exp"); if (ex) ex.onclick = () => {
-    const rows = [["Commercial", "Client", "Compagnie", "Échéance", "Date de paiement", "Ma commission", "Rémunération"],
-      ...L.map(x => [c.nom, nomClient(x.d), x.d.compagnie, x.m, fdate(x.date), x.comm.toFixed(2).replace(".", ","), x.remu.toFixed(2).replace(".", ",")]),
-      ["", "", "", "", "TOTAL", "", tot.toFixed(2).replace(".", ",")]];
-    const csv = "﻿" + rows.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
+  $("#ver").onclick = () => {
+    if (!L.length) return;
+    const body = $("#dlgBody"), dlg = $("#dlg");
+    body.innerHTML = `<div class="grab"></div><div class="dh"><b>Versement à ${esc(c.nom)}</b><button class="x" id="x">✕</button></div>
+      <div style="color:var(--muted);margin-top:4px">Commissions encaissées en ${mLabel(PM)} · <b style="color:var(--gold2)">${eur(tot)}</b></div>
+      <label>Date à laquelle tu l'as payé</label><input type="date" id="vdate" value="${vr ? vr.date : new Date().toISOString().slice(0, 10)}">
+      <button class="btn" id="vok">Enregistrer le versement</button>${vr ? `<button class="btn ghost" id="vdel">Annuler ce versement</button>` : ""}`;
+    $("#x").onclick = () => dlg.close();
+    $("#vok").onclick = () => { const v = $("#vdate").value; if (!v) return alert("Choisis la date du versement."); S.data.versements[vk] = { date: v, montant: Math.round(tot * 100) / 100 }; dlg.close(); render(); save(); };
+    const vd = $("#vdel"); if (vd) vd.onclick = () => { delete S.data.versements[vk]; dlg.close(); render(); save(); };
+    dlg.showModal(); dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
+  };
+  $("#exp").onclick = () => {
+    if (!L.length) return alert(`Aucune commission encaissée sur ses dossiers en ${mLabel(PM)}.`);
+    const base = c.mode === "fixe" ? `${eur(Number(c.taux) || 0)} par contrat` : `${c.taux || 0} % ${c.mode === "pct_prime" ? "de la prime" : "de ma commission"}`;
+    const n = v => (Number(v) || 0).toFixed(2).replace(".", ",");
+    const rows = [[`Rémunération ${c.nom} — commissions encaissées en ${mLabel(PM)}`], [`Mode : ${MODES[c.mode]} (${base})`], [vr ? `Versé par LS Courtage le ${fdate(vr.date)}` : "Non encore versé"], [],
+      ["Client", "Type d'assurance", "Compagnie", "N° contrat", "Échéance", "Payé par la compagnie le", "Prime TTC", "Ma commission", "Co-courtage", "Rémunération", "Versé au commercial le"],
+      ...L.map(x => [nomClient(x.d), x.d.typeAssurance, x.d.compagnie, x.d.numeroContrat || "", mLabel(x.m), fdate(x.date), n(primeEchOf(x.d)), n(x.comm), x.d.coc ? `${x.d.partenaire || ""} (${x.d.part} %)` : "", n(x.remu), vr ? fdate(vr.date) : ""]),
+      [], ["", "", "", "", "", "", "", "", "TOTAL", n(tot), vr ? fdate(vr.date) : ""]];
+    const csv = "\ufeff" + rows.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     a.download = `remuneration-${c.nom.replace(/\s+/g, "-").toLowerCase()}-${PM}.csv`; a.click();
   };
