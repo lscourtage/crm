@@ -241,7 +241,7 @@ function renderHome() {
     if (k === "late") { S.view = "retards"; return render(); }
     if (k === "ca") { S.view = "evol"; return render(); }
     if (k === "com") { S.view = "com"; S.comId = null; return render(); }
-    S.view = "dossiers"; render();
+    S.view = "dossiers"; S.fcom = "all"; render();
     if (k === "find") { const q = $("#q"); if (q) q.focus(); }
   });
 }
@@ -407,6 +407,7 @@ function renderComFiche() {
   if (!L.length) o += `<div class="empty">Aucune commission encaissée sur ses dossiers en ${mLabel(PM)}.</div>`;
   for (const x of L) o += `<div class="item"><div class="ini">${esc(initials(x.d))}</div><div class="mid"><div class="nm">${esc(nomClient(x.d))}</div>
     <div class="ty">Échéance ${mLabel(x.m)} · encaissé le ${fdate(x.date)} · comm. ${eur(x.comm)}</div></div><div class="val">${eur(x.remu)}</div></div>`;
+  if (nb) o += `<button class="link" id="seed">Voir ses ${nb} dossier${nb > 1 ? "s" : ""}</button>`;
   if (!nb) o += `<button class="btn ghost" id="delc">Supprimer ce commercial</button>`;
   app.innerHTML = o;
   $("#bk").onclick = () => { S.comId = null; render(); };
@@ -438,16 +439,22 @@ function renderComFiche() {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     a.download = `remuneration-${c.nom.replace(/\s+/g, "-").toLowerCase()}-${PM}.csv`; a.click();
   };
+  const sd = $("#seed"); if (sd) sd.onclick = () => { S.fcom = c.id; S.q = ""; S.comId = null; S.view = "dossiers"; render(); scrollTo(0, 0); };
   const dl = $("#delc"); if (dl) dl.onclick = () => { if (!confirm("Supprimer ce commercial ?")) return; S.data.commerciaux = S.data.commerciaux.filter(x => x.id !== c.id); S.comId = null; render(); save(); };
 }
+S.fcom = "all";
 function renderDossiers() {
   const q = S.q.toLowerCase();
-  const list = S.data.dossiers.filter(d => !q || [nomClient(d), d.typeAssurance, d.compagnie, d.numeroContrat, d.partenaire, comName(d.commercialId)].join(" ").toLowerCase().includes(q))
+  const list = S.data.dossiers.filter(d => S.fcom === "all" || (d.commercialId || "direct") === S.fcom).filter(d => !q || [nomClient(d), d.typeAssurance, d.compagnie, d.numeroContrat, d.partenaire, comName(d.commercialId)].join(" ").toLowerCase().includes(q))
     .sort((a, b) => nomClient(a).localeCompare(nomClient(b)));
   const actifs = S.data.dossiers.filter(d => !d.dateFin || d.dateFin >= ym(new Date()));
   const totC = actifs.reduce((s, d) => s + commission(d) * 12 / step(d), 0);
   let o = topBar(`${actifs.length} actif${actifs.length > 1 ? "s" : ""} · ${eur(totC)} / an`, "Dossiers");
-  if (S.data.dossiers.length) o += `<input class="search" id="q" placeholder="Rechercher" value="${esc(S.q)}">`;
+  if (S.data.dossiers.length) {
+    o += `<input class="search" id="q" placeholder="Rechercher" value="${esc(S.q)}">`;
+    const chips = [["all", "Tous"], ["direct", "Direct"], ...S.data.commerciaux.map(c => [c.id, c.nom])];
+    o += `<div class="chips">${chips.map(([k, t]) => `<button class="chip ${S.fcom === k ? "on" : ""}" data-fc="${k}">${esc(t)} <span>${k === "all" ? S.data.dossiers.length : S.data.dossiers.filter(d => (d.commercialId || "direct") === k).length}</span></button>`).join("")}</div>`;
+  }
   if (!list.length) o += `<div class="empty">${S.data.dossiers.length ? "Aucun résultat." : "Aucun dossier pour l'instant."}</div>`;
   for (const d of list) o += `<div class="item" data-edit="${d.id}" style="${d.dateFin && d.dateFin < ym(new Date()) ? "opacity:.45" : ""}"><div class="ini">${esc(initials(d))}</div>
     <div class="mid"><div class="nm">${esc(nomClient(d))}</div><div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">co-courtage ${esc(d.part)} %</span>` : ""}${d.dateEffet > ym(new Date()) ? ` · <span style="color:var(--gold)">débute ${mLabel(d.dateEffet)}</span>` : ""}</div></div><div class="val">${eur(commission(d))}<div class="ty">/ ${{mensuelle:"mois",trimestrielle:"trim.",semestrielle:"sem.",annuelle:"an"}[d.frequence]}</div></div></div>`;
@@ -457,6 +464,7 @@ function renderDossiers() {
   const qi = $("#q"); if (qi) qi.oninput = () => { S.q = qi.value; renderDossiers(); bindTop(); const n = $("#q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   app.querySelectorAll("[data-edit]").forEach(c => c.onclick = () => openForm(S.data.dossiers.find(d => d.id === c.dataset.edit)));
   const csv = $("#csv"); if (csv) csv.onclick = exportCSV;
+  app.querySelectorAll("[data-fc]").forEach(b => b.onclick = () => { S.fcom = b.dataset.fc; renderDossiers(); bindTop(); });
   $("#imp").onclick = () => $("#impf").click();
   $("#impf").onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
