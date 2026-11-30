@@ -57,7 +57,7 @@ async function init() {
   }
   msalApp = new msal.PublicClientApplication({
     auth: { clientId: window.CONFIG.clientId, authority: window.CONFIG.authority, redirectUri: location.origin + location.pathname, navigateToLoginRequestUrl: false },
-    cache: { cacheLocation: "sessionStorage", storeAuthStateInCookie: false }
+    cache: { cacheLocation: "localStorage", storeAuthStateInCookie: false }
   });
   try {
     const res = await msalApp.handleRedirectPromise();
@@ -71,7 +71,7 @@ function loginScreen() {
   app.innerHTML = `<div class="login"><div class="logo">LS</div><h1>Commissions</h1><p>Ton portefeuille, en un coup d'œil.</p>
   <button class="msbtn" id="login"><span class="ms"><i style="background:#f25022"></i><i style="background:#7fba00"></i><i style="background:#00a4ef"></i><i style="background:#ffb900"></i></span>Continuer avec Microsoft</button>
   <div class="lock">🔒 Double authentification · Données dans ton OneDrive</div></div>`;
-  $("#login").onclick = () => msalApp.loginRedirect({ scopes: SCOPES, prompt: "select_account" });
+  $("#login").onclick = () => msalApp.loginRedirect({ scopes: SCOPES });
 }
 async function token() {
   try { return (await msalApp.acquireTokenSilent({ scopes: SCOPES, account: S.account })).accessToken; }
@@ -150,7 +150,6 @@ function start() {
   $("#nav").hidden = false;
   document.querySelectorAll("nav button").forEach(b => b.onclick = () => b.dataset.v === "add" ? openForm() : (S.view = b.dataset.v, render(), scrollTo(0, 0)));
   render();
-  armIdleLock();
   const cur = ym(new Date());
   if (!S.data.rappels || !S.data.rappels[addM(cur, 12)]) save();
 }
