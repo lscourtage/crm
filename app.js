@@ -51,7 +51,7 @@ function retards() { // commissions échues non pointées (jusqu'au mois en cour
 let msalApp = null;
 async function init() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-  if (S.demo) { S.data = { version: 1, dossiers: [], pointages: {} }; return start(); }
+  if (S.demo) { S.data = { version: 1, dossiers: [], pointages: {} }; seedCom(); return start(); }
   if (!window.CONFIG.clientId || window.CONFIG.clientId.startsWith("COLLER")) {
     app.innerHTML = `<div class="login"><div class="logo">LS</div><h1>Configuration</h1><p>Colle ton ID d'application Microsoft dans <b>config.js</b> (voir le guide d'installation).</p></div>`;
     return;
@@ -104,13 +104,14 @@ async function load() {
   const t = await token();
   await ensureAppFolder(t);
   const r = await fetch(FILE, { headers: { Authorization: "Bearer " + t } });
-  if (r.status === 404) { S.data = { version: 1, dossiers: [], pointages: {} }; S.etag = null; save(); return; }
+  if (r.status === 404) { S.data = { version: 1, dossiers: [], pointages: {} }; seedCom(); S.etag = null; save(); return; }
   if (!r.ok) throw await graphErr(r, "Lecture OneDrive impossible");
   const meta = await r.json();
   S.etag = meta.eTag;
   const c = await fetch(meta["@microsoft.graph.downloadUrl"]);
   S.data = await c.json();
   S.data.dossiers ||= []; S.data.pointages ||= {};
+  if (seedCom()) save();
 }
 // Résumé lu par Power Automate pour le mail mensuel : pour chaque mois (en cours + 12 suivants),
 // nombre de commissions échues non pointées (retards inclus). 0 => pas de mail.
@@ -159,11 +160,11 @@ function topBar(hello, title) {
 }
 function bindTop() { if (!$("#me")) return; $("#me").onclick = () => { if (confirm("Se déconnecter ?")) logout(); }; }
 function render() {
-  document.querySelectorAll("nav button[data-v]").forEach(b => b.classList.toggle("on", b.dataset.v === S.view || (b.dataset.v === "pointage" && S.view === "retards")));
+  document.querySelectorAll("nav button[data-v]").forEach(b => b.classList.toggle("on", b.dataset.v === S.view || (b.dataset.v === "pointage" && (S.view === "retards" || S.view === "com"))));
   const n = retards().length, badge = $("#badge");
   badge.hidden = !n; badge.textContent = n;
   if ("setAppBadge" in navigator) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
-  S.view === "pointage" ? renderPointage() : S.view === "evol" ? renderEvol() : S.view === "retards" ? renderRetards() : renderDossiers();
+  S.view === "pointage" ? renderPointage() : S.view === "evol" ? renderEvol() : S.view === "retards" ? renderRetards() : S.view === "com" ? renderCom() : renderDossiers();
   bindTop();
 }
 function ring(p) {
@@ -180,18 +181,34 @@ const IC = {
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   chart: '<path d="M5 20V12M12 20V5M19 20v-9"/>',
   folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
-  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>'
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/>'
 };
 function ico(k) { return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`; }
-function bindTogs() {
-  app.querySelectorAll("[data-tog]").forEach(b => b.onclick = () => {
-    const [id, mm] = b.dataset.tog.split("|");
-    S.data.pointages[mm] ||= {};
-    if (S.data.pointages[mm][id]) delete S.data.pointages[mm][id];
-    else S.data.pointages[mm][id] = new Date().toISOString().slice(0, 10);
+function fdate(iso) { return /^\d{4}-\d{2}-\d{2}$/.test(iso || "") ? iso.split("-").reverse().join("/") : ""; }
+S.lastPay = null;
+function payDialog(id, m) {
+  const d = S.data.dossiers.find(x => x.id === id); if (!d) return;
+  const cur = S.data.pointages[m] && S.data.pointages[m][id];
+  const val = /^\d{4}-\d{2}-\d{2}$/.test(cur || "") ? cur : (S.lastPay || new Date().toISOString().slice(0, 10));
+  const body = $("#dlgBody"), dlg = $("#dlg");
+  body.innerHTML = `<div class="grab"></div><div class="dh"><b>${esc(nomClient(d))}</b><button class="x" id="x">✕</button></div>
+    <div class="muted" style="color:var(--muted);margin-top:4px">Commission de ${mLabel(m)} · <b style="color:var(--gold2)">${eur(commission(d))}</b></div>
+    <label>Date du paiement sur le compte bancaire</label><input type="date" id="pdate" value="${val}">
+    <button class="btn" id="pok">${cur ? "Modifier la date" : "Valider le paiement"}</button>
+    ${cur ? `<button class="btn ghost" id="pdel">Annuler ce pointage</button>` : ""}`;
+  $("#x").onclick = () => dlg.close();
+  $("#pok").onclick = () => {
+    const v = $("#pdate").value; if (!v) return alert("Choisis la date du paiement.");
+    S.data.pointages[m] ||= {}; S.data.pointages[m][id] = v; S.lastPay = v;
     if (navigator.vibrate) navigator.vibrate(15);
-    b.classList.toggle("on"); setTimeout(() => { render(); save(); }, 250);
-  });
+    dlg.close(); render(); save();
+  };
+  const del = $("#pdel"); if (del) del.onclick = () => { delete S.data.pointages[m][id]; dlg.close(); render(); save(); };
+  dlg.showModal(); dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
+}
+function bindTogs() {
+  app.querySelectorAll("[data-tog]").forEach(b => b.onclick = () => { const [id, mm] = b.dataset.tog.split("|"); payDialog(id, mm); });
 }
 function backBar(sub, title) { return `<div class="top"><button class="back" id="bk">‹</button><div style="flex:1;margin-left:12px"><div class="hello">${sub}</div><div class="title">${title}</div></div></div>`; }
 function renderHome() {
@@ -205,8 +222,8 @@ function renderHome() {
     ["point", "check", "Pointer le mois", todo ? `${todo} à vérifier` : "Tout est à jour", todo ? "warn" : "ok"],
     ["late", "clock", "Retards de paiement", late.length ? `${late.length} en retard` : "Aucun retard", late.length ? "red" : "ok"],
     ["ca", "chart", "Chiffre d'affaires", "Évolution et croissance", ""],
-    ["dos", "folder", "Mes dossiers", `${actifs} dossier${actifs > 1 ? "s" : ""}`, ""],
-    ["find", "search", "Rechercher", "Un client, une compagnie", ""]
+    ["com", "users", "Commerciaux", "Rémunérations du mois", ""],
+    ["dos", "folder", "Mes dossiers", `${actifs} dossier${actifs > 1 ? "s" : ""} · recherche`, ""]
   ];
   let o = topBar(hr < 18 ? "Bonjour Sassi" : "Bonsoir Sassi", "Que veux-tu faire ?");
   o += `<div class="tiles">${tiles.map(([k, ic, t, sub, st]) => `<button class="tile${k === "new" ? " gold" : ""}" data-go="${k}"><span class="ti">${ico(ic)}</span><span class="tt">${t}</span><span class="ts ${st}">${sub}</span></button>`).join("")}</div>`;
@@ -217,6 +234,7 @@ function renderHome() {
     if (k === "point") { S.pointMode = true; S.month = now; return render(); }
     if (k === "late") { S.view = "retards"; return render(); }
     if (k === "ca") { S.view = "evol"; return render(); }
+    if (k === "com") { S.view = "com"; S.comId = null; return render(); }
     S.view = "dossiers"; render();
     if (k === "find") { const q = $("#q"); if (q) q.focus(); }
   });
@@ -259,7 +277,7 @@ function renderPointage() {
 function item(d, m, showMonth) {
   const ok = isPaid(d.id, m);
   return `<div class="item"><div class="ini">${esc(initials(d))}</div><div class="mid"><div class="nm">${esc(nomClient(d))}</div>
-  <div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}</div></div>
+  <div class="ty">${esc(d.typeAssurance)}${d.compagnie ? " · " + esc(d.compagnie) : ""}${d.coc ? ` · <span style="color:var(--gold)">via ${esc(d.partenaire || "co-courtage")} (${esc(d.part)} %)</span>` : ""}${showMonth ? " · " + mLabel(m) : ""}${ok && fdate(S.data.pointages[m][d.id]) ? ` · <span style="color:var(--green)">payé le ${fdate(S.data.pointages[m][d.id])}</span>` : ""}</div></div>
   <div class="val">${eur(commission(d))}</div><button class="chk ${ok ? "on" : ""}" data-tog="${d.id}|${m}" aria-label="Reçue">✓</button></div>`;
 }
 
@@ -314,9 +332,90 @@ function renderEvol() {
   $("#py").onclick = () => { S.year--; S.sel = null; renderEvol(); bindTop(); };
   $("#ny").onclick = () => { S.year++; S.sel = null; renderEvol(); bindTop(); };
 }
+
+// ---------- Commerciaux ----------
+const MODES = { pct_comm: "% de ma commission reçue", pct_prime: "% de la prime", fixe: "Montant fixe par contrat" };
+function seedCom() {
+  if (S.data.commerciaux) return false;
+  S.data.commerciaux = [{ id: "oren", nom: "OREN ELKAYAM", mode: "pct_comm", taux: "" }];
+  for (const d of S.data.dossiers) if (!d.commercialId) d.commercialId = /oren/i.test(d.commercial || "") ? "oren" : "direct";
+  return true;
+}
+function comName(id) { if (!id || id === "direct") return "Direct – LS Courtage"; const c = S.data.commerciaux.find(x => x.id === id); return c ? c.nom : "?"; }
+function primeEchOf(d) { return hasEch(d) ? (Number(d.primeEch) || 0) : primeAn(d) * step(d) / 12; }
+function firstPay(d) { let f = null; for (const m in S.data.pointages) { const v = S.data.pointages[m][d.id]; if (/^\d{4}-\d{2}-\d{2}$/.test(v || "") && (!f || v < f)) f = v; } return f; }
+function remu(c, d, payDate) {
+  const t = Number(c.taux) || 0;
+  if (c.mode === "pct_prime") return primeEchOf(d) * t / 100;
+  if (c.mode === "fixe") return payDate === firstPay(d) ? t : 0;
+  return commission(d) * t / 100;
+}
+function comLines(c, PM) { // commissions payées sur le compte au cours du mois PM
+  const out = [];
+  for (const m in S.data.pointages) for (const id in S.data.pointages[m]) {
+    const v = S.data.pointages[m][id]; if (!(v || "").startsWith(PM)) continue;
+    const d = S.data.dossiers.find(x => x.id === id); if (!d || (d.commercialId || "direct") !== c.id) continue;
+    out.push({ d, m, date: v, comm: commission(d), remu: remu(c, d, v) });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+S.comId = null; S.payMonth = ym(new Date());
+function renderCom() {
+  if (S.comId) return renderComFiche();
+  const PM = S.payMonth;
+  let o = backBar("Rémunérations selon les dates de paiement", "Commerciaux");
+  o += `<div class="hero" style="padding:16px 18px"><div class="mn" style="margin:0"><button id="pm">‹</button><b style="text-transform:none">Payé en ${mLabel(PM)}</b><button id="nm">›</button></div></div>`;
+  for (const c of S.data.commerciaux) {
+    const L = comLines(c, PM), tot = L.reduce((s, x) => s + x.remu, 0), nb = S.data.dossiers.filter(d => d.commercialId === c.id).length;
+    o += `<div class="item" data-com="${c.id}"><div class="ini">${esc(c.nom.split(/\s+/).map(w => w[0]).join("").slice(0, 2))}</div><div class="mid"><div class="nm">${esc(c.nom)}</div>
+      <div class="ty">${nb} dossier${nb > 1 ? "s" : ""} · ${c.taux === "" ? `<span style="color:var(--orange)">rémunération à définir</span>` : esc(c.mode === "fixe" ? eur(c.taux) + " par contrat" : c.taux + " " + MODES[c.mode])}</div></div>
+      <div class="val">${eur(tot)}<div class="ty">à payer</div></div></div>`;
+  }
+  const nbD = S.data.dossiers.filter(d => (d.commercialId || "direct") === "direct").length;
+  o += `<div class="item" style="opacity:.8"><div class="ini">LS</div><div class="mid"><div class="nm">Direct – LS Courtage</div><div class="ty">${nbD} dossier${nbD > 1 ? "s" : ""} · pas de rémunération</div></div></div>`;
+  o += `<button class="link" id="addc">+ Nouveau commercial</button>`;
+  app.innerHTML = o;
+  $("#bk").onclick = () => { S.view = "pointage"; render(); };
+  $("#pm").onclick = () => { S.payMonth = addM(PM, -1); render(); };
+  $("#nm").onclick = () => { S.payMonth = addM(PM, 1); render(); };
+  app.querySelectorAll("[data-com]").forEach(e => e.onclick = () => { S.comId = e.dataset.com; render(); scrollTo(0, 0); });
+  $("#addc").onclick = () => { const n = prompt("Nom du commercial"); if (!n || !n.trim()) return; const c = { id: uid(), nom: n.trim().toUpperCase(), mode: "pct_comm", taux: "" }; S.data.commerciaux.push(c); S.comId = c.id; render(); save(); };
+}
+function renderComFiche() {
+  const c = S.data.commerciaux.find(x => x.id === S.comId); if (!c) { S.comId = null; return renderCom(); }
+  const PM = S.payMonth, L = comLines(c, PM), tot = L.reduce((s, x) => s + x.remu, 0);
+  const nb = S.data.dossiers.filter(d => d.commercialId === c.id).length;
+  let o = backBar("Fiche commercial", esc(c.nom));
+  o += `<div class="stat" style="margin-bottom:12px"><div class="sl">Mode de rémunération</div>
+    <select id="cmode" style="margin-top:8px">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${c.mode === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+    <label id="clab">${c.mode === "fixe" ? "Montant par contrat (€)" : "Taux (%)"}</label><input id="ctaux" type="number" inputmode="decimal" step="0.01" value="${esc(c.taux)}" placeholder="${c.mode === "fixe" ? "Ex. 50" : "Ex. 30"}">
+    <div class="sl" style="margin-top:10px">${c.mode === "fixe" ? "Versé une fois, au 1er paiement encaissé du contrat." : c.mode === "pct_prime" ? "Calculé sur la prime de chaque échéance encaissée." : "Calculé sur ta commission réellement encaissée (ta part en co-courtage)."}</div></div>`;
+  o += `<div class="hero"><div class="mn"><button id="pm">‹</button><b style="text-transform:none">Payé en ${mLabel(PM)}</b><button id="nm">›</button></div>
+    <div class="lab">À lui verser</div><div class="amt">${eur(tot)}</div><div class="sub">${L.length} commission${L.length > 1 ? "s" : ""} encaissée${L.length > 1 ? "s" : ""} ce mois-ci · ${nb} dossier${nb > 1 ? "s" : ""} apporté${nb > 1 ? "s" : ""}</div></div>`;
+  if (!L.length) o += `<div class="empty">Aucune commission encaissée sur ses dossiers en ${mLabel(PM)}.</div>`;
+  for (const x of L) o += `<div class="item"><div class="ini">${esc(initials(x.d))}</div><div class="mid"><div class="nm">${esc(nomClient(x.d))}</div>
+    <div class="ty">Échéance ${mLabel(x.m)} · payé le ${fdate(x.date)} · comm. ${eur(x.comm)}</div></div><div class="val">${eur(x.remu)}</div></div>`;
+  if (L.length) o += `<button class="link" id="exp">Exporter vers Excel</button>`;
+  if (!nb) o += `<button class="btn ghost" id="delc">Supprimer ce commercial</button>`;
+  app.innerHTML = o;
+  $("#bk").onclick = () => { S.comId = null; render(); };
+  $("#pm").onclick = () => { S.payMonth = addM(PM, -1); render(); };
+  $("#nm").onclick = () => { S.payMonth = addM(PM, 1); render(); };
+  $("#cmode").onchange = e => { c.mode = e.target.value; render(); save(); };
+  $("#ctaux").onchange = e => { c.taux = e.target.value.trim(); render(); save(); };
+  const ex = $("#exp"); if (ex) ex.onclick = () => {
+    const rows = [["Commercial", "Client", "Compagnie", "Échéance", "Date de paiement", "Ma commission", "Rémunération"],
+      ...L.map(x => [c.nom, nomClient(x.d), x.d.compagnie, x.m, fdate(x.date), x.comm.toFixed(2).replace(".", ","), x.remu.toFixed(2).replace(".", ",")]),
+      ["", "", "", "", "TOTAL", "", tot.toFixed(2).replace(".", ",")]];
+    const csv = "﻿" + rows.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `remuneration-${c.nom.replace(/\s+/g, "-").toLowerCase()}-${PM}.csv`; a.click();
+  };
+  const dl = $("#delc"); if (dl) dl.onclick = () => { if (!confirm("Supprimer ce commercial ?")) return; S.data.commerciaux = S.data.commerciaux.filter(x => x.id !== c.id); S.comId = null; render(); save(); };
+}
 function renderDossiers() {
   const q = S.q.toLowerCase();
-  const list = S.data.dossiers.filter(d => !q || [nomClient(d), d.typeAssurance, d.compagnie, d.numeroContrat, d.partenaire].join(" ").toLowerCase().includes(q))
+  const list = S.data.dossiers.filter(d => !q || [nomClient(d), d.typeAssurance, d.compagnie, d.numeroContrat, d.partenaire, comName(d.commercialId)].join(" ").toLowerCase().includes(q))
     .sort((a, b) => nomClient(a).localeCompare(nomClient(b)));
   const actifs = S.data.dossiers.filter(d => !d.dateFin || d.dateFin >= ym(new Date()));
   const totC = actifs.reduce((s, d) => s + commission(d) * 12 / step(d), 0);
@@ -346,11 +445,12 @@ function openForm(d) {
     <label>Assurance</label><select id="f_typeAssurance">${TYPES.map(t => `<option ${t === d.typeAssurance ? "selected" : ""}>${t}</option>`).join("")}</select>
     <label>Compagnie</label><input id="f_compagnie" value="${esc(d.compagnie)}" list="cielist" placeholder="Ex. AXA, Allianz…" autocomplete="off">
     <datalist id="cielist">${[...new Set([...S.data.dossiers.map(x => x.compagnie).filter(Boolean), ...COMPAGNIES])].map(c => `<option value="${esc(c)}">`).join("")}</datalist>
+    <label>Apporteur</label><select id="f_commercialId"><option value="direct" ${(d.commercialId || "direct") === "direct" ? "selected" : ""}>Direct – LS Courtage</option>${S.data.commerciaux.map(c => `<option value="${c.id}" ${d.commercialId === c.id ? "selected" : ""}>${esc(c.nom)}</option>`).join("")}</select>
     <label>Début du contrat</label><input id="f_dateEffet" type="month" value="${esc(d.dateEffet)}">
     <div class="grid2"><div><label id="lp">Prime TTC / mois</label><input id="f_primeEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.primeEch)}" placeholder="0,00"></div>
     <div><label id="lc">Commission / mois</label><input id="f_commEch" type="number" inputmode="decimal" step="0.01" value="${esc(d.commEch)}" placeholder="0,00"></div></div>
     <label class="swl"><input type="checkbox" id="cc" ${d.coc ? "checked" : ""}><span class="sw"></span>Co-courtage</label>
-    <div id="ccbox" ${d.coc ? "" : "hidden"}><div class="grid2"><div><label>Courtier partenaire</label><input id="f_partenaire" value="${esc(d.partenaire || "")}" placeholder="Qui reçoit la commission"></div>
+    <div id="ccbox" ${d.coc ? "" : "hidden"}><div class="grid2"><div><label>Société de co-courtage</label><input id="f_partenaire" value="${esc(d.partenaire || "")}" placeholder="Nom du cabinet partenaire" list="parlist" autocomplete="off"><datalist id="parlist">${[...new Set(S.data.dossiers.map(x => x.partenaire).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join("")}</datalist></div>
     <div><label>Ma part %</label><input id="f_part" type="number" inputmode="decimal" step="0.01" value="${esc(d.part ?? 50)}"></div></div></div>
     <div id="opts" ${more ? "" : "hidden"}>
       <label>Versement de la commission</label><select id="f_frequence">${Object.keys(FREQ).map(f => `<option value="${f}" ${f === d.frequence ? "selected" : ""}>${f[0].toUpperCase() + f.slice(1)}</option>`).join("")}</select>
@@ -397,9 +497,9 @@ function openForm(d) {
 }
 
 function exportCSV() {
-  const cols = ["Client", "Type client", "Type assurance", "Compagnie", "N° contrat", "Prime par échéance", "Prime annuelle", "Versement", "Ma commission par échéance", "Co-courtage", "Courtier partenaire", "Ma part %", "1ère commission", "Résiliation", "Notes"];
+  const cols = ["Client", "Type client", "Type assurance", "Compagnie", "N° contrat", "Prime par échéance", "Prime annuelle", "Versement", "Ma commission par échéance", "Co-courtage", "Société de co-courtage", "Ma part %", "Commercial", "1ère commission", "Résiliation", "Notes"];
   const rows = S.data.dossiers.map(d => [nomClient(d), d.typeClient === "societe" ? "Société" : "Particulier", d.typeAssurance, d.compagnie, d.numeroContrat,
-    (primeAn(d) * step(d) / 12).toFixed(2).replace(".", ","), primeAn(d).toFixed(2).replace(".", ","), d.frequence, commission(d).toFixed(2).replace(".", ","), d.coc ? "Oui" : "Non", d.partenaire || "", d.coc ? d.part : 100, d.dateEffet, d.dateFin, d.notes]);
+    (primeAn(d) * step(d) / 12).toFixed(2).replace(".", ","), primeAn(d).toFixed(2).replace(".", ","), d.frequence, commission(d).toFixed(2).replace(".", ","), d.coc ? "Oui" : "Non", d.partenaire || "", d.coc ? d.part : 100, comName(d.commercialId), d.dateEffet, d.dateFin, d.notes]);
   const csv = "﻿" + [cols, ...rows].map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));

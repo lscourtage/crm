@@ -23,11 +23,11 @@ main{padding:calc(18px + env(safe-area-inset-top)) 20px 20px;max-width:560px;mar
 .title{font-size:28px;font-weight:700;letter-spacing:-.5px;margin-top:2px}
 .avatar{width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,var(--gold),#8a6a3d);display:grid;place-items:center;font-weight:700;color:#1a1408;border:0;font-size:15px}
 .hero{border-radius:26px;padding:22px;background:radial-gradient(120% 140% at 100% 0%,#3a2f1e 0%,#1a1d27 45%,#12151d 100%);border:1px solid #2e2a22;position:relative;overflow:hidden}
-.hero:after{content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,#d8b27a33,transparent 70%)}
+.hero:after{pointer-events:none;content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,#d8b27a33,transparent 70%)}
 .hero .lab{font-size:12px;text-transform:uppercase;letter-spacing:1.4px;color:var(--gold)}
 .hero .amt{font-size:38px;font-weight:700;letter-spacing:-1px;margin:6px 0 2px}
 .hero .sub{color:var(--muted);font-size:14px}
-.hero .mn{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.hero .mn{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
 .hero .mn button{background:#ffffff10;border:0;color:var(--txt);width:34px;height:34px;border-radius:50%;font-size:16px}
 .hero .mn b{font-size:15px;font-weight:600;text-transform:capitalize}
 .ringwrap{display:flex;align-items:center;gap:18px;margin-top:6px;position:relative;z-index:1}
